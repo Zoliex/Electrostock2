@@ -12,6 +12,7 @@ import {
   GitMerge,
   Cpu,
   Send,
+  Square,
   RefreshCw,
   Sparkles,
   ChevronDown,
@@ -124,6 +125,7 @@ export function Tools() {
   const [preemptedNotice, setPreemptedNotice] = useState<string | null>(null);
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const shouldAutoScrollRef = useRef<boolean>(true);
+  const chatAbortRef = useRef<AbortController | null>(null);
 
   // Auto-Price State
   const [isPricingOpen, setIsPricingOpen] = useState(false);
@@ -310,6 +312,9 @@ export function Tools() {
     setLiveTokPerSec(0);
     setPreemptedNotice(null);
 
+    const abortController = new AbortController();
+    chatAbortRef.current = abortController;
+
     let streamedTokenCount = 0;
     let firstTokenAt: number | null = null;
 
@@ -317,6 +322,7 @@ export function Tools() {
       const res = await fetch("/api/ollama/chat-stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: abortController.signal,
         body: JSON.stringify({
           messages: historyPayload,
           includeInventoryContext: includeContext,
@@ -388,19 +394,28 @@ export function Tools() {
         }
       }
     } catch (err: any) {
-      toast.error(err.message || "Failed to reach Qwen");
-      setChatMessages((prev) => {
-        const last = prev[prev.length - 1];
-        if (last?.role === "assistant" && !last.content) {
-          return prev.slice(0, -1);
-        }
-        return prev;
-      });
+      if (err?.name === "AbortError" || abortController.signal.aborted) {
+        toast.info("Generation stopped");
+      } else {
+        toast.error(err.message || "Failed to reach Qwen");
+        setChatMessages((prev) => {
+          const last = prev[prev.length - 1];
+          if (last?.role === "assistant" && !last.content) {
+            return prev.slice(0, -1);
+          }
+          return prev;
+        });
+      }
     } finally {
+      if (chatAbortRef.current === abortController) chatAbortRef.current = null;
       setIsChatting(false);
       setLiveTokPerSec(0);
       setPreemptedNotice(null);
     }
+  };
+
+  const handleStopChat = () => {
+    chatAbortRef.current?.abort();
   };
 
   const handleOpenPricing = async () => {
@@ -1135,15 +1150,27 @@ export function Tools() {
                 placeholder="Ask Qwen anything about your stock or electronics..."
                 className="flex-1 h-10 px-4 rounded-full border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#080d1a] text-sm text-slate-900 dark:text-white outline-none focus:border-blue-500"
               />
-              <GradientPillButton
-                type="submit"
-                variant="primary"
-                size="md"
-                disabled={isChatting || !chatInput.trim()}
-              >
-                <Send className="w-4 h-4" />
-                <span>Send</span>
-              </GradientPillButton>
+              {isChatting ? (
+                <GradientPillButton
+                  type="button"
+                  variant="danger"
+                  size="md"
+                  onClick={handleStopChat}
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                  <span>Stop</span>
+                </GradientPillButton>
+              ) : (
+                <GradientPillButton
+                  type="submit"
+                  variant="primary"
+                  size="md"
+                  disabled={!chatInput.trim()}
+                >
+                  <Send className="w-4 h-4" />
+                  <span>Send</span>
+                </GradientPillButton>
+              )}
             </form>
             </div>
           </CardSpotlight>

@@ -708,12 +708,24 @@ Return ONLY valid JSON:
         const srcSamples = samplesByType.get(Number(source.id)) || [];
         const tgtSamples = samplesByType.get(Number(target.id)) || [];
 
-        const prompt = `Compare these two electronics inventory categories/subcategories:
-Category A (Source -> will be deleted): "${source.name}"${source.subcategory ? ` > "${source.subcategory}"` : " (no subcategory)"} [${srcCount} items, examples: ${srcSamples.join(", ") || "none"}]
-Category B (Target -> will be kept): "${target.name}"${target.subcategory ? ` > "${target.subcategory}"` : " (no subcategory)"} [${tgtCount} items, examples: ${tgtSamples.join(", ") || "none"}]
+        const prompt = `Compare these two database records from our electronics inventory. Each record has TWO separate fields: "Parent Category" and "Subcategory".
 
-Merge ONLY if they represent the EXACT SAME component type with redundant/duplicate naming (e.g. "Diode > Schottky" & "Diode > Schottky Surface Mount", or "Resistor" & "Resistors").
-NEVER merge distinct functional types (e.g. Diode > Schottky vs Diode > Zener, NPN vs PNP, Ceramic vs Electrolytic, 0805 vs 0603).
+Record A (Source - would be DELETED):
+- Parent Category: "${source.name}"
+- Subcategory: "${source.subcategory ? source.subcategory : "(NONE)"}"
+- Components (${srcCount}): ${srcSamples.join(", ") || "none"}
+
+Record B (Target - would be KEPT):
+- Parent Category: "${target.name}"
+- Subcategory: "${target.subcategory ? target.subcategory : "(NONE)"}"
+- Components (${tgtCount}): ${tgtSamples.join(", ") || "none"}
+
+Strict rules:
+1. You MUST compare BOTH Parent Category AND Subcategory separately.
+2. If one record has Subcategory "(NONE)" and the other has a specific Subcategory, you MUST return shouldMerge: false.
+3. If both have DIFFERENT functional subcategories (e.g. "Schottky" vs "Zener", "NPN" vs "PNP", "0805" vs "0603"), you MUST return shouldMerge: false.
+4. Return shouldMerge: true ONLY if Parent Category AND Subcategory represent the exact same thing with duplicate/redundant wording (e.g. Parent="Diode" + Subcategory="Schottky" vs Parent="Diode" + Subcategory="Schottky Surface Mount", or Parent="Resistor" + Subcategory="(NONE)" vs Parent="Resistors" + Subcategory="(NONE)").
+
 Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason": string (<=18 words)}`;
 
         const started = Date.now();
@@ -1040,7 +1052,8 @@ Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason
     includeInventoryContext: boolean,
     onChunk: (token: string) => void,
     onStatus?: (status: { type: string; interruptedTask?: string | null }) => void,
-    requestedModel?: string
+    requestedModel?: string,
+    abortSignal?: AbortSignal
   ) {
     this.chatActive = true;
     try {
@@ -1073,6 +1086,7 @@ Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason
       const res = await fetch(`${DEFAULT_OLLAMA_URL}/api/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: abortSignal,
         body: JSON.stringify({
           model,
           stream: true,

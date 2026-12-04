@@ -529,6 +529,11 @@ async function startServer() {
     res.setHeader("Connection", "keep-alive");
     res.flushHeaders?.();
 
+    const streamAbort = new AbortController();
+    req.on("close", () => {
+      streamAbort.abort();
+    });
+
     try {
       const result = await aiAgent.streamChatWithQwen(
         messages,
@@ -539,7 +544,8 @@ async function startServer() {
         (statusInfo) => {
           res.write(`data: ${JSON.stringify({ status: statusInfo })}\n\n`);
         },
-        typeof model === "string" ? model : undefined
+        typeof model === "string" ? model : undefined,
+        streamAbort.signal
       );
       res.write(
         `data: ${JSON.stringify({
@@ -552,6 +558,10 @@ async function startServer() {
       );
       res.end();
     } catch (err: any) {
+      if (err?.name === "AbortError" || streamAbort.signal.aborted) {
+        res.end();
+        return;
+      }
       res.write(`data: ${JSON.stringify({ error: err.message || "Qwen chat stream failed" })}\n\n`);
       res.end();
     }
