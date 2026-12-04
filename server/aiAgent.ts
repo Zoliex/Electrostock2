@@ -300,10 +300,8 @@ class LocalAiAgent {
       return this.state.eligibleValueCategoryIds;
     }
 
-    this.currentTask = "Stage 1: Asking Qwen which categories have a nominal value...";
-    const nextMetrics: Record<number, string> = {};
-    const validIdSet = new Set(allIds);
-    const typeById = new Map<number, any>(types.map((t) => [Number(t.id), t]));
+    this.currentTask = "Stage 1: Classifying Directus categories one by one...";
+    const nextMetrics: Record<number, string> = { ...this.state.categoryTargetMetrics };
     const inferMetricForType = (t: any): string => {
       const txt = `${t?.name || ""} ${t?.subcategory || ""}`.toLowerCase();
       if (/resistor|potentiometer|trimmer|résist/.test(txt)) return "resistance (Ω/kΩ/MΩ)";
@@ -312,44 +310,42 @@ class LocalAiAgent {
       if (/crystal|resonator|oscillator|quartz/.test(txt)) return "frequency (Hz/kHz/MHz)";
       if (/zener/.test(txt)) return "zener voltage (V)";
       if (/regulator|ldo|buck|boost/.test(txt)) return "output voltage (V)";
+      if (/led/.test(txt)) return "forward voltage (V)";
       return "nominal value";
     };
 
-    const BATCH_SIZE = 20;
+    // Only classify categories not yet classified (or all if >7 days old)
+    const pendingTypes = isFresh
+      ? types.filter((t) => !classifiedSet.has(Number(t.id)))
+      : types;
+
+    if (!isFresh) {
+      // Fresh weekly pass: clear old map
+      for (const k of Object.keys(nextMetrics)) delete nextMetrics[Number(k)];
+      classifiedSet.clear();
+    }
 
     try {
-      for (let i = 0; i < types.length; i += BATCH_SIZE) {
-        const batch = types.slice(i, i + BATCH_SIZE);
-        const categoryList = batch
-          .map(
-            (t) =>
-              `ID ${t.id}: ${t.name}${t.subcategory ? ` > ${t.subcategory}` : ""}`
-          )
-          .join("\n");
+      for (let i = 0; i < pendingTypes.length; i++) {
+        const t = pendingTypes[i];
+        const tid = Number(t.id);
+        const catLabel = `${t.name}${t.subcategory ? ` > ${t.subcategory}` : ""}`;
 
-        const prompt = `Task: Return ONLY a JSON object with the IDs of categories that have a primary nominal value to extract.
+        const prompt = `Category: "${catLabel}"
 
-INCLUDE ONLY:
-- Resistors / Potentiometers (Ω)
-- Capacitors (F)
-- Inductors (H)
-- Crystals / Resonators (Hz)
-- Zener Diodes (V)
+Does this category have ONE primary nominal value to extract?
+INCLUDE ONLY: Resistors/Potentiometers (Ω), Capacitors (F), Inductors (H), Crystals/Resonators (Hz), Zener Diodes (V), Voltage Regulators (V), LEDs (Vf).
+EXCLUDE: ICs, microcontrollers, transistors, MOSFETs, modules, sensors, connectors, switches, motors, standard/Schottky/rectifier diodes, displays, mechanical parts.
 
-EXCLUDE everything else (ICs, microcontrollers, transistors, modules, sensors, connectors, switches, motors, LEDs, standard/other diodes).
-
-Output ONLY valid JSON, no text, no markdown:
-{"eligible_ids": []}
-
-Categories:
-${categoryList}`;
+Return ONLY valid JSON:
+{"eligible": boolean, "metric": string or null}`;
 
         const started = Date.now();
         this.liveDebugStream = {
-          task: `Stage 1 (${Math.floor(i / BATCH_SIZE) + 1}/${Math.ceil(types.length / BATCH_SIZE)}): Classifying ${batch.length} categories`,
+          task: `Stage 1 (${i + 1}/${pendingTypes.length}): "${catLabel}"`,
           model,
           startedAt: started,
-          prompt: categoryList,
+          prompt,
           partialResponse: "",
         };
 
@@ -363,7 +359,7 @@ ${categoryList}`;
               stream: true,
               format: "json",
               keep_alive: "30m",
-              options: { temperature: 0.05, num_ctx: 1536, num_thread: 4, num_predict: 180 },
+              options: { temperature: 0.05, num_ctx: 1024, num_thread: 4, num_predict: 80 },
               messages: [{ role: "user", content: prompt }],
             }),
           });
@@ -399,57 +395,65 @@ ${categoryList}`;
             }
           }
 
-          let parsedIds: number[] = [];
+          let isEligible = false;
+          let metric: string | null = null;
           try {
             const parsed = JSON.parse(raw || "{}");
-            const arr = parsed.eligible_ids || parsed.eligibleIds || [];
-            if (Array.isArray(arr)) parsedIds = arr.map(Number);
-          } catch {
-            // Resilient regex fallback: extract numbers inside array
-            const arrMatch = raw.match(/\[([^\]]*)/);
-            if (arrMatch) {
-              parsedIds = (arrMatch[1].match(/\d+/g) || []).map(Number);
+            isEligible = parsed.eligible === true || String(parsed.eligible).toLowerCase() === "true";
+            if (typeof parsed.metric === "string" && parsed.metric.trim() && parsed.metric.trim().toLowerCase() !== "null") {
+              metric = parsed.metric.trim().slice(0, 48);
             }
+          } catch {
+            isEligible = /"eligible"\s*:\s*true/i.test(raw);
           }
 
-          for (const idNum of parsedIds) {
-            if (validIdSet.has(idNum)) {
-              nextMetrics[idNum] = inferMetricForType(typeById.get(idNum));
-            }
+          if (isEligible) {
+            nextMetrics[tid] = metric || inferMetricForType(t);
+          } else {
+            delete nextMetrics[tid];
           }
+
+          classifiedSet.add(tid);
+          const eligibleIdsNow = Object.keys(nextMetrics).map(Number);
+          this.state.categoryTargetMetrics = nextMetrics;
+          this.state.eligibleValueCategoryIds = eligibleIdsNow;
+          this.state.classifiedCategoryIds = Array.from(classifiedSet);
+          if (classifiedSet.size >= allIds.length) {
+            this.state.lastValueCategoryAuditAt = new Date().toISOString();
+          }
+          this.state.lastValueCategoryReason = `${eligibleIdsNow.length}/${classifiedSet.size} categories selected`;
 
           this.pushDebugLog({
-            id: `dbg-${Date.now()}-${i}`,
+            id: `dbg-${Date.now()}-${tid}`,
             timestamp: new Date().toISOString(),
-            task: `Stage 1: Classify categories (${batch.length} items)`,
+            task: `Stage 1: "${catLabel}" -> ${isEligible ? "ELIGIBLE" : "EXCLUDED"}`,
             model,
             durationMs: Date.now() - started,
-            prompt: categoryList,
+            prompt,
             rawResponse: raw,
           });
-        } catch (batchErr: any) {
-          if (batchErr?.name === "AbortError" || signal.aborted) {
-            throw batchErr;
+        } catch (catErr: any) {
+          if (catErr?.name === "AbortError" || signal.aborted) {
+            throw catErr;
           }
+          classifiedSet.add(tid);
+          this.state.classifiedCategoryIds = Array.from(classifiedSet);
           this.pushDebugLog({
-            id: `dbg-${Date.now()}-${i}`,
+            id: `dbg-${Date.now()}-${tid}`,
             timestamp: new Date().toISOString(),
-            task: `Stage 1: Classify categories (${batch.length} items)`,
+            task: `Stage 1: "${catLabel}"`,
             model,
             durationMs: Date.now() - started,
-            prompt: categoryList,
+            prompt,
             rawResponse: "",
-            error: batchErr?.message || "Batch failed",
+            error: catErr?.message || "Classification failed",
           });
         }
       }
 
       const eligibleIds = Object.keys(nextMetrics).map(Number);
-      this.state.categoryTargetMetrics = nextMetrics;
-      this.state.eligibleValueCategoryIds = eligibleIds;
-      this.state.classifiedCategoryIds = allIds;
       this.state.lastValueCategoryAuditAt = new Date().toISOString();
-      this.state.lastValueCategoryReason = `${eligibleIds.length}/${allIds.length} categories mapped to target electrical metrics`;
+      this.state.lastValueCategoryReason = `${eligibleIds.length}/${allIds.length} categories selected`;
       this.saveState();
 
       return eligibleIds;
@@ -762,7 +766,7 @@ Output ONLY valid JSON, no text:
           task: `Category Merge Audit: "${group.title}" (${group.items.length} subcategories)`,
           model,
           startedAt: started,
-          prompt: subLines,
+          prompt,
           partialResponse: "",
         };
 
@@ -825,7 +829,7 @@ Output ONLY valid JSON, no text:
             task: `Category merge group: "${group.title}"`,
             model,
             durationMs: Date.now() - started,
-            prompt: subLines,
+            prompt,
             rawResponse: raw,
           });
 
