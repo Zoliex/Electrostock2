@@ -71,6 +71,7 @@ interface CategoryOverviewItem {
   name: string;
   subcategory: string;
   eligible: boolean;
+  targetMetric?: string | null;
   classified: boolean;
   componentCount: number;
 }
@@ -680,8 +681,9 @@ export function Tools() {
                               {cat.name}
                               {cat.subcategory ? ` › ${cat.subcategory}` : ""}
                             </div>
-                            <div className="font-mono text-[10px] text-slate-400">
+                            <div className="font-mono text-[10px] text-slate-400 truncate">
                               ID #{cat.id} • {cat.componentCount} parts
+                              {cat.targetMetric ? ` • ${cat.targetMetric}` : ""}
                             </div>
                           </div>
                           <span

@@ -55,6 +55,7 @@ interface PersistedAgentState {
   lastValueCategoryAuditAt: string | null;
   lastValueCategoryReason: string | null;
   eligibleValueCategoryIds: number[];
+  categoryTargetMetrics: Record<number, string>;
   classifiedCategoryIds: number[];
   proposals: AgentProposal[];
   debugLogs: AgentDebugLog[];
@@ -114,6 +115,10 @@ class LocalAiAgent {
           eligibleValueCategoryIds: Array.isArray(raw.eligibleValueCategoryIds)
             ? raw.eligibleValueCategoryIds.map(Number)
             : [],
+          categoryTargetMetrics:
+            raw.categoryTargetMetrics && typeof raw.categoryTargetMetrics === "object"
+              ? raw.categoryTargetMetrics
+              : {},
           classifiedCategoryIds: Array.isArray(raw.classifiedCategoryIds)
             ? raw.classifiedCategoryIds.map(Number)
             : [],
@@ -130,6 +135,7 @@ class LocalAiAgent {
       lastValueCategoryAuditAt: null,
       lastValueCategoryReason: null,
       eligibleValueCategoryIds: [],
+      categoryTargetMetrics: {},
       classifiedCategoryIds: [],
       proposals: [],
       debugLogs: [],
@@ -211,6 +217,7 @@ class LocalAiAgent {
           name: String(t.name || ""),
           subcategory: String(t.subcategory || ""),
           eligible: eligibleSet.has(Number(t.id)),
+          targetMetric: this.state.categoryTargetMetrics[Number(t.id)] || null,
           classified: classifiedSet.has(Number(t.id)),
           componentCount: counts.get(Number(t.id)) || 0,
         }))
@@ -292,99 +299,120 @@ class LocalAiAgent {
       return this.state.eligibleValueCategoryIds;
     }
 
-    this.currentTask = "Stage 1: Asking Qwen which categories need electrical values...";
-    const categoryList = types
-      .map(
-        (t) =>
-          `ID ${t.id}: ${t.name}${t.subcategory ? ` > ${t.subcategory}` : ""}`
-      )
-      .join("\n");
-
-    const prompt = `You are an electronics inventory engineer.
-Below is the list of component categories in our Directus database:
-${categoryList}
-
-Decide which categories represent components whose PRIMARY identifier is a single scalar electrical value + unit (for example: Resistors, Zener Diodes, Capacitors, Inductors, Crystals/Oscillators, Fuses, Potentiometers, Batteries, Fixed Voltage Regulators).
-EXCLUDE categories identified by model/part number rather than one scalar value (for example: Transistors, MOSFETs, Microcontrollers/MCUs, Op-Amps/ICs, Sensors, Displays, Connectors, Switches, Relays, LEDs, Standard/Schottky/Rectifier Diodes, Modules).
-
-Return ONLY valid JSON:
-{"eligibleIds": number[], "reason": string (<=20 words)}`;
-
-    const started = Date.now();
-    this.liveDebugStream = {
-      task: "Stage 1: Classify categories for value extraction",
-      model,
-      startedAt: started,
-      prompt: `${types.length} Directus categories:\n${categoryList}`,
-      partialResponse: "",
-    };
+    this.currentTask = "Stage 1: Asking Qwen which metric each category needs...";
+    const nextMetrics: Record<number, string> = {};
+    const validIdSet = new Set(allIds);
+    const BATCH_SIZE = 12;
 
     try {
-      const res = await fetch(`${DEFAULT_OLLAMA_URL}/api/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal,
-        body: JSON.stringify({
+      for (let i = 0; i < types.length; i += BATCH_SIZE) {
+        const batch = types.slice(i, i + BATCH_SIZE);
+        const categoryList = batch
+          .map(
+            (t) =>
+              `ID ${t.id}: ${t.name}${t.subcategory ? ` > ${t.subcategory}` : ""}`
+          )
+          .join("\n");
+
+        const prompt = `Assign the ONE primary electrical value to extract for each category, or null to skip.
+Examples:
+- Resistor -> "resistance (Ω/kΩ/MΩ)"
+- Capacitor -> "capacitance (pF/nF/µF)"
+- Inductor -> "inductance (nH/µH/mH)"
+- Voltage Regulator / LDO -> "output voltage (V)"
+- Zener Diode -> "zener voltage (V)"
+- Diode / Schottky / Rectifier -> "forward voltage drop (V/mV)"
+- LED -> "forward voltage (V)"
+- Display / TFT / LCD -> "supply voltage (V)"
+- Crystal / Oscillator -> "frequency (Hz/kHz/MHz)"
+- Transistor / MOSFET -> "max current (mA/A) or voltage (V)"
+Set null for: Microcontrollers/MCUs, Motors, Connectors, Cables, Switches, Buttons, Mechanical parts, Enclosures, PCBs, Generic sensors.
+
+Categories:
+${categoryList}
+
+Return ONLY valid JSON mapping each ID string to its short metric string or null:
+{"${batch[0]?.id}": "resistance (Ω/kΩ/MΩ)"}`;
+
+        const started = Date.now();
+        this.liveDebugStream = {
+          task: `Stage 1 (${Math.floor(i / BATCH_SIZE) + 1}/${Math.ceil(types.length / BATCH_SIZE)}): Classifying ${batch.length} categories`,
           model,
-          stream: true,
-          format: "json",
-          keep_alive: "30m",
-          options: { temperature: 0.1, num_ctx: 2048, num_thread: 4, num_predict: 260 },
-          messages: [{ role: "user", content: prompt }],
-        }),
-      });
+          startedAt: started,
+          prompt: categoryList,
+          partialResponse: "",
+        };
 
-      if (!res.ok || !res.body) {
-        throw new Error(`Ollama Stage 1 error ${res.status}`);
-      }
+        const res = await fetch(`${DEFAULT_OLLAMA_URL}/api/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal,
+          body: JSON.stringify({
+            model,
+            stream: true,
+            format: "json",
+            keep_alive: "30m",
+            options: { temperature: 0.1, num_ctx: 1536, num_thread: 4, num_predict: 260 },
+            messages: [{ role: "user", content: prompt }],
+          }),
+        });
 
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      let raw = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const lines = buf.split("\n");
-        buf = lines.pop() || "";
-        for (const line of lines) {
-          const tr = line.trim();
-          if (!tr) continue;
-          try {
-            const p = JSON.parse(tr);
-            if (p?.message?.content) {
-              raw += p.message.content;
-              if (this.liveDebugStream) {
-                this.liveDebugStream.partialResponse = raw;
+        if (!res.ok || !res.body) {
+          throw new Error(`Ollama Stage 1 error ${res.status}`);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = "";
+        let raw = "";
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const lines = buf.split("\n");
+          buf = lines.pop() || "";
+          for (const line of lines) {
+            const tr = line.trim();
+            if (!tr) continue;
+            try {
+              const p = JSON.parse(tr);
+              if (p?.message?.content) {
+                raw += p.message.content;
+                if (this.liveDebugStream) {
+                  this.liveDebugStream.partialResponse = raw;
+                }
               }
+            } catch {
+              // ignore partial line
             }
-          } catch {
-            // ignore partial line
           }
         }
+
+        const parsed = JSON.parse(raw || "{}");
+        for (const [k, v] of Object.entries(parsed)) {
+          const idNum = Number(k);
+          if (validIdSet.has(idNum) && typeof v === "string" && v.trim() && v.trim().toLowerCase() !== "null") {
+            nextMetrics[idNum] = v.trim().slice(0, 48);
+          }
+        }
+
+        this.pushDebugLog({
+          id: `dbg-${Date.now()}-${i}`,
+          timestamp: new Date().toISOString(),
+          task: `Stage 1: Classify categories (${batch.length} items)`,
+          model,
+          durationMs: Date.now() - started,
+          prompt: categoryList,
+          rawResponse: raw,
+        });
       }
 
-      const parsed = JSON.parse(raw || "{}");
-      const validIdSet = new Set(allIds);
-      const eligibleIds: number[] = Array.isArray(parsed.eligibleIds)
-        ? parsed.eligibleIds.map(Number).filter((id: number) => validIdSet.has(id))
-        : [];
-
-      this.pushDebugLog({
-        id: `dbg-${Date.now()}`,
-        timestamp: new Date().toISOString(),
-        task: "Stage 1: Classify categories for value extraction",
-        model,
-        durationMs: Date.now() - started,
-        prompt: `${types.length} categories sent to Qwen`,
-        rawResponse: raw,
-      });
-
+      const eligibleIds = Object.keys(nextMetrics).map(Number);
+      this.state.categoryTargetMetrics = nextMetrics;
       this.state.eligibleValueCategoryIds = eligibleIds;
       this.state.classifiedCategoryIds = allIds;
       this.state.lastValueCategoryAuditAt = new Date().toISOString();
-      this.state.lastValueCategoryReason = parsed.reason ? String(parsed.reason) : null;
+      this.state.lastValueCategoryReason = `${eligibleIds.length}/${allIds.length} categories mapped to target electrical metrics`;
       this.saveState();
 
       return eligibleIds;
@@ -396,6 +424,8 @@ Return ONLY valid JSON:
   async forceReclassifyCategories() {
     this.state.lastValueCategoryAuditAt = null;
     this.state.classifiedCategoryIds = [];
+    this.state.eligibleValueCategoryIds = [];
+    this.state.categoryTargetMetrics = {};
     this.ragCache = null;
     this.saveState();
     const ollama = await getOllamaStatus();
@@ -470,11 +500,17 @@ Return ONLY valid JSON:
         return;
       }
 
+      const candidateTid =
+        typeof candidate.type === "object" && candidate.type
+          ? Number(candidate.type.id)
+          : Number(candidate.type);
+      const targetMetric = this.state.categoryTargetMetrics[candidateTid] || null;
+
       this.currentTask = `Analyzing #${candidate.id} (${candidate.name}) with ${model}`;
       const started = Date.now();
-      const promptSummary = `Title: ${candidate.name}\nCategory: ${candidate.type?.name || ""}\nPackage: ${candidate.package?.name || ""}\nDescription: ${String(candidate.description || "").slice(0, 300)}`;
+      const promptSummary = `Target: ${targetMetric || "auto"}\nTitle: ${candidate.name}\nCategory: ${candidate.type?.name || ""}\nPackage: ${candidate.package?.name || ""}\nDescription: ${String(candidate.description || "").slice(0, 300)}`;
       this.liveDebugStream = {
-        task: `Stage 2: Extracting value for #${candidate.id} (${candidate.name})`,
+        task: `Stage 2: Extracting ${targetMetric || "value"} for #${candidate.id} (${candidate.name})`,
         model,
         startedAt: started,
         prompt: promptSummary,
@@ -488,6 +524,7 @@ Return ONLY valid JSON:
             description: candidate.description,
             category: candidate.type?.name || "",
             packageName: candidate.package?.name || "",
+            targetMetric,
           },
           model,
           bgController.signal

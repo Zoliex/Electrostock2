@@ -73,6 +73,7 @@ export async function extractComponentValueWithOllama(
     description?: string | null;
     category?: string | null;
     packageName?: string | null;
+    targetMetric?: string | null;
   },
   requestedModel?: string,
   externalSignal?: AbortSignal
@@ -100,16 +101,15 @@ Return ONLY valid JSON with this exact schema:
 }
 
 Rules:
-1. "value" MUST contain ONLY the numeric value (NO unit letters! e.g. "800", NOT "800mA"; "10", NOT "10kΩ").
-2. Allowed units ONLY: "mΩ", "Ω", "kΩ", "MΩ", "pF", "nF", "µF", "mF", "F", "nH", "µH", "mH", "H", "mV", "V", "mA", "A", "mW", "W", "Hz", "kHz", "MHz", "GHz", "KB", "MB", "pins", "%".
-3. For resistors: extract resistance (e.g. "10k", "10KΩ", "10KL", "4R7" -> value "4.7" unit "Ω", "4K7" -> value "4.7" unit "kΩ", "100R" -> value "100" unit "Ω").
-4. For capacitors: extract capacitance (e.g. "100nF", "0.1uF" -> value "100" unit "nF" or "0.1" unit "µF", "47uF" -> value "47" unit "µF").
-5. For inductors: extract inductance (e.g. "10uH" -> value "10" unit "µH").
-6. For regulators / zeners / batteries / crystals: extract primary voltage or frequency if it defines the part (e.g. "AMS1117-3.3" -> value "3.3" unit "V", "16MHz crystal" -> value "16" unit "MHz", "3.7V LiPo" -> value "3.7" unit "V").
-7. For generic ICs, MCUs, connectors, MOSFETs, LEDs, switches, sensors without one defining scalar value: return {"value": null, "unit": null, "confidence": 85, "reason": "No single scalar value for this component type"}.
-8. Do NOT invent values not supported by the title or description.`;
+1. ${component.targetMetric ? `TARGET METRIC TO EXTRACT: "${component.targetMetric}". Extract ONLY this metric!` : "Extract the single most defining electrical/numeric value for this component type."}
+2. "value" MUST contain ONLY the numeric value (NO unit letters! e.g. "800", NOT "800mA"; "10", NOT "10kΩ").
+3. Allowed units ONLY: "mΩ", "Ω", "kΩ", "MΩ", "pF", "nF", "µF", "mF", "F", "nH", "µH", "mH", "H", "mV", "V", "mA", "A", "mW", "W", "Hz", "kHz", "MHz", "GHz", "KB", "MB", "pins", "%".
+4. For resistors ("4R7" -> value "4.7" unit "Ω", "4K7" -> value "4.7" unit "kΩ", "100R" -> value "100" unit "Ω").
+5. If the target metric is NOT present in the title or description, return {"value": null, "unit": null, "confidence": 85, "reason": "Target metric not found in specs"}.
+6. Do NOT invent values not supported by the title or description.`;
 
   const userPrompt = [
+    component.targetMetric ? `Target Metric: ${component.targetMetric}` : "",
     `Title: ${component.name}`,
     component.category ? `Category: ${component.category}` : "",
     component.packageName ? `Package: ${component.packageName}` : "",
