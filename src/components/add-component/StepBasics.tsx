@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   Settings,
   Zap,
@@ -38,6 +38,7 @@ import { Input, Select } from "../ui/input";
 import { Label, LabelInputContainer } from "../ui/label";
 import { GradientPillButton, HoverBorderGradientButton } from "../ui/gradient-pill-button";
 import { TechBadge } from "../ui/tech-badge";
+import { ELECTRONIC_UNIT_GROUPS } from "../../lib/units";
 import { cn } from "../../lib/utils";
 
 interface StepBasicsProps {
@@ -89,6 +90,53 @@ export const StepBasics: React.FC<StepBasicsProps> = ({
   errors,
   onAdvanceStep,
 }) => {
+  const [isDetectingValue, setIsDetectingValue] = useState(false);
+
+  const handleDetectValueWithOllama = async () => {
+    if (!formData.name.trim()) {
+      toast.error("Please enter a component name first");
+      return;
+    }
+    setIsDetectingValue(true);
+    try {
+      const catObj = categories.find((c) => c.id === Number(formData.category));
+      const pkgObj = packages.find((p) => p.id === Number(formData.pkg));
+      const res = await fetch("/api/ollama/extract-value", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          component: {
+            name: formData.name,
+            description: formData.description,
+            category: catObj?.name || "",
+            packageName: pkgObj?.name || "",
+          },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Ollama extraction failed");
+
+      onInputChange({
+        target: { name: "value", value: data.value || "" },
+      } as React.ChangeEvent<HTMLInputElement>);
+      onInputChange({
+        target: { name: "unit", value: data.unit || "" },
+      } as React.ChangeEvent<HTMLSelectElement>);
+
+      if (data.value) {
+        toast.success(
+          `Detected ${data.value}${data.unit ? " " + data.unit : ""} (${data.confidence}% conf)`
+        );
+      } else {
+        toast.info("No scalar value needed for this component");
+      }
+    } catch (err: any) {
+      toast.error(err.message || "Local Ollama not available");
+    } finally {
+      setIsDetectingValue(false);
+    }
+  };
+
   const {
     isResistor,
     isInductor,
@@ -836,6 +884,71 @@ export const StepBasics: React.FC<StepBasicsProps> = ({
               </button>
             </div>
           </LabelInputContainer>
+        </div>
+
+        {/* Component Value & Unit (Optional) */}
+        <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.02] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                Primary Electrical Value & Unit (Optional)
+              </span>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Leave empty for ICs, connectors, or modules without a scalar value.
+              </p>
+            </div>
+            <GradientPillButton
+              type="button"
+              variant="secondary"
+              size="xs"
+              disabled={isDetectingValue || !formData.name.trim()}
+              onClick={handleDetectValueWithOllama}
+              title="Use local Ollama AI on Raspberry Pi to detect value & unit"
+            >
+              {isDetectingValue ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5 text-blue-500" />
+              )}
+              <span>{isDetectingValue ? "Analyzing..." : "Detect with Local AI"}</span>
+            </GradientPillButton>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <LabelInputContainer>
+              <Label htmlFor="component-value-input">Value</Label>
+              <Input
+                id="component-value-input"
+                name="value"
+                mono
+                value={formData.value}
+                onChange={onInputChange}
+                placeholder="e.g. 10, 4.7, 100, 3.3 (or leave empty)"
+              />
+            </LabelInputContainer>
+
+            <LabelInputContainer>
+              <Label htmlFor="component-unit-select">Unit</Label>
+              <Select
+                id="component-unit-select"
+                name="unit"
+                mono
+                value={formData.unit}
+                onChange={onInputChange}
+              >
+                <option value="">None / N/A</option>
+                {ELECTRONIC_UNIT_GROUPS.map((grp) => (
+                  <optgroup key={grp.label} label={grp.label}>
+                    {grp.units.map((u) => (
+                      <option key={u.value} value={u.value}>
+                        {u.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </Select>
+            </LabelInputContainer>
+          </div>
         </div>
 
         {/* Keywords / Tags */}

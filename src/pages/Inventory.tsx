@@ -19,6 +19,7 @@ import {
   Trash2,
   Cpu,
   MapPin,
+  Bot,
 } from "lucide-react";
 import {
   directus,
@@ -30,6 +31,8 @@ import {
 } from "../lib/directus";
 import { readItems, aggregate, updateItem, deleteItem } from "@directus/sdk";
 import { BarcodeScanner } from "../components/BarcodeScanner";
+import { AgenticValueAnalyzerModal } from "../components/AgenticValueAnalyzerModal";
+import { ELECTRONIC_UNIT_GROUPS } from "../lib/units";
 import { CardSpotlight } from "../components/ui/card-spotlight";
 import { PlaceholdersAndVanishInput } from "../components/ui/placeholders-and-vanish-input";
 import {
@@ -43,9 +46,9 @@ import { cn } from "../lib/utils";
 import { toast } from "sonner";
 
 const INVENTORY_SEARCH_PLACEHOLDERS = [
-  "Filter by name or MPN (e.g. STM32F103C8T6, RP2040, NE555)...",
+  "Search MPN, name, or value (e.g. STM32, 10k, 100nF, 3.3V)...",
   "Search by LCSC code (C2040) or bag barcode (X130138209)...",
-  "Search electrical specs (10k, 100nF, 3.3V LDO, MOSFET)...",
+  "Filter resistors, capacitors, MOSFETs, LDOs...",
 ];
 
 export function Inventory() {
@@ -62,6 +65,13 @@ export function Inventory() {
   const categoryParam = searchParams.get("category");
   const locationParam = searchParams.get("location");
   const packageParam = searchParams.get("package");
+  const valueParam = searchParams.get("val") || "";
+  const unitParam = searchParams.get("unit") || "";
+
+  const [valueFilter, setValueFilter] = useState(valueParam);
+  const [unitFilter, setUnitFilter] = useState(unitParam);
+  const [allCatalogComponents, setAllCatalogComponents] = useState<Component[]>([]);
+  const [showValueAgentModal, setShowValueAgentModal] = useState(false);
 
   const [selectedCategories, setSelectedCategories] = useState<number[]>(
     categoryParam ? categoryParam.split(",").map(Number).filter((n) => !isNaN(n)) : []
@@ -163,6 +173,8 @@ export function Inventory() {
     selectedLocations,
     selectedPackages,
     filterParam,
+    valueFilter,
+    unitFilter,
     sortBy,
     sortOrder,
   ]);
@@ -199,8 +211,22 @@ export function Inventory() {
             { description: { _icontains: searchQuery } },
             { barcode: { _icontains: searchQuery } },
             { packet_reference: { _icontains: searchQuery } },
+            { value: { _icontains: searchQuery } },
+            { unit: { _icontains: searchQuery } },
           ],
         });
+      }
+
+      if (valueFilter.trim()) {
+        filter._and.push({ value: { _icontains: valueFilter.trim() } });
+      }
+
+      if (unitFilter === "__missing__") {
+        filter._and.push({
+          _or: [{ value: { _null: true } }, { value: { _eq: "" } }],
+        });
+      } else if (unitFilter) {
+        filter._and.push({ unit: { _eq: unitFilter } });
       }
 
       if (selectedCategories.length > 0) {
@@ -217,6 +243,10 @@ export function Inventory() {
 
       if (filterParam === "low_stock") {
         filter._and.push({ quantity_available: { _lte: criticalThreshold } });
+      } else if (filterParam === "out_of_stock") {
+        filter._and.push({ quantity_available: { _eq: 0 } });
+      } else if (filterParam === "in_stock") {
+        filter._and.push({ quantity_available: { _gt: criticalThreshold } });
       }
 
       const queryParams: any = {
@@ -356,7 +386,26 @@ export function Inventory() {
     setSelectedCategories([]);
     setSelectedLocations([]);
     setSelectedPackages([]);
+    setValueFilter("");
+    setUnitFilter("");
     setSearchParams({});
+  };
+
+  const handleOpenValueAgent = async () => {
+    try {
+      const all = await directus.request(
+        readItems("components", {
+          fields: ["*", "type.*", "package.*", "location.*"] as any,
+          limit: -1,
+          sort: ["-id"],
+        })
+      );
+      setAllCatalogComponents(all as unknown as Component[]);
+      setShowValueAgentModal(true);
+    } catch {
+      setAllCatalogComponents(components);
+      setShowValueAgentModal(true);
+    }
   };
 
   const toggleCategory = (id: number) => {
@@ -460,7 +509,9 @@ export function Inventory() {
     selectedCategories.length +
     selectedLocations.length +
     selectedPackages.length +
-    (filterParam === "low_stock" ? 1 : 0);
+    (valueFilter.trim() ? 1 : 0) +
+    (unitFilter ? 1 : 0) +
+    (filterParam ? 1 : 0);
 
   return (
     <motion.main
@@ -498,11 +549,11 @@ export function Inventory() {
         </div>
       </div>
 
-      {/* Aceternity Search & Filter Control Panel */}
-      <div className="rounded-2xl border border-slate-200/85 dark:border-white/10 bg-white/85 dark:bg-[#0c1222]/85 backdrop-blur-xl p-4 mb-7 shadow-[0_8px_30px_-12px_rgba(15,23,42,0.12)] dark:shadow-[0_12px_36px_-14px_rgba(0,0,0,0.65)]">
-        <div className="flex flex-col lg:flex-row gap-3.5 justify-between">
-          {/* PlaceholdersAndVanishInput + Filter Toggle */}
-          <div className="flex gap-2.5 flex-1">
+      {/* Redesigned Search, Precision Filters & Controls Panel */}
+      <div className="space-y-3 mb-7">
+        <div className="rounded-2xl border border-slate-200/85 dark:border-white/10 bg-white/85 dark:bg-[#0c1222]/85 backdrop-blur-xl p-3.5 sm:p-4 shadow-[0_8px_30px_-12px_rgba(15,23,42,0.12)] dark:shadow-[0_12px_36px_-14px_rgba(0,0,0,0.65)] space-y-3.5">
+          {/* Row 1: Main Search + Value/Unit Quick Filter + Filters & AI Agent */}
+          <div className="flex flex-col lg:flex-row gap-2.5 items-stretch lg:items-center">
             <PlaceholdersAndVanishInput
               placeholders={INVENTORY_SEARCH_PLACEHOLDERS}
               value={searchQuery}
@@ -518,7 +569,7 @@ export function Inventory() {
                 <button
                   type="button"
                   onClick={() => setShowScanner(true)}
-                  className="flex size-7 items-center justify-center rounded-full text-slate-400 hover:bg-cyan-500/15 hover:text-cyan-500 transition-colors cursor-pointer"
+                  className="flex size-7 items-center justify-center rounded-full text-slate-400 hover:bg-blue-500/15 hover:text-blue-400 transition-colors cursor-pointer"
                   title="Scan Barcode with Camera"
                 >
                   <Camera className="w-4 h-4" />
@@ -526,93 +577,79 @@ export function Inventory() {
               }
             />
 
-            <GradientPillButton
-              variant={showFilters || activeFiltersCount > 0 ? "primary" : "secondary"}
-              size="md"
-              onClick={() => setShowFilters(!showFilters)}
-              className="shrink-0"
-            >
-              <Filter className="w-4 h-4" />
-              <span className="hidden sm:inline">Filters</span>
-              {activeFiltersCount > 0 && (
-                <span className="rounded-full bg-black/25 px-1.5 py-0.2 text-[10px] font-mono font-bold">
-                  {activeFiltersCount}
-                </span>
-              )}
-            </GradientPillButton>
-          </div>
-
-          {/* Pagination, Page Size & Sort Controls */}
-          <div className="flex flex-wrap gap-2 items-center justify-between sm:justify-end">
-            <div className="flex items-center gap-1 rounded-full border border-slate-200/80 dark:border-white/10 bg-slate-100/80 dark:bg-[#080d1a] px-1.5 py-1">
-              <button
-                type="button"
-                disabled={currentPage === 1}
-                onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
-                className="p-1.5 rounded-full hover:bg-white dark:hover:bg-white/10 disabled:opacity-30 transition-colors cursor-pointer"
-                title="Previous Page"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-              </button>
-              <span className="text-[11px] font-mono font-semibold px-2 text-slate-600 dark:text-slate-300">
-                {currentPage} / {totalPages || 1}
+            {/* Quick Value + Unit Pill */}
+            <div className="flex items-center h-11 rounded-full border border-slate-200/90 dark:border-white/12 bg-slate-50/90 dark:bg-[#080d1a] px-3 gap-1.5 shrink-0 focus-within:border-blue-500/60 transition-colors">
+              <span className="text-[11px] font-semibold text-slate-400 select-none">
+                Val:
               </span>
-              <button
-                type="button"
-                disabled={currentPage === totalPages || totalPages === 0}
-                onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
-                className="p-1.5 rounded-full hover:bg-white dark:hover:bg-white/10 disabled:opacity-30 transition-colors cursor-pointer"
-                title="Next Page"
-              >
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <Layers className="w-3.5 h-3.5 text-slate-400 hidden sm:inline" />
+              <input
+                type="text"
+                value={valueFilter}
+                onChange={(e) => setValueFilter(e.target.value)}
+                placeholder="10, 4.7..."
+                className="w-20 bg-transparent text-xs font-mono font-bold text-slate-900 dark:text-white placeholder:text-slate-400 outline-none"
+              />
+              <span className="h-4 w-px bg-slate-200 dark:bg-white/10" />
               <select
-                value={itemsPerPage}
-                onChange={(e) => {
-                  setItemsPerPage(Number(e.target.value));
-                  setCurrentPage(1);
-                }}
-                className="h-9 px-3 rounded-full border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#080d1a] text-xs font-mono font-semibold outline-none focus:border-cyan-500 cursor-pointer"
-                title="Items per page"
+                value={unitFilter}
+                onChange={(e) => setUnitFilter(e.target.value)}
+                className="bg-transparent text-xs font-mono font-semibold text-slate-700 dark:text-blue-300 outline-none cursor-pointer max-w-[95px]"
+                title="Filter by Unit"
               >
-                <option value={10}>10 / pg</option>
-                <option value={20}>20 / pg</option>
-                <option value={50}>50 / pg</option>
-                <option value={100}>100 / pg</option>
+                <option value="" className="bg-white dark:bg-slate-900">
+                  Any unit
+                </option>
+                <option value="__missing__" className="bg-white dark:bg-slate-900">
+                  No value
+                </option>
+                {ELECTRONIC_UNIT_GROUPS.map((grp) => (
+                  <optgroup
+                    key={grp.label}
+                    label={grp.label}
+                    className="bg-white dark:bg-slate-900"
+                  >
+                    {grp.units.map((u) => (
+                      <option
+                        key={u.value}
+                        value={u.value}
+                        className="bg-white dark:bg-slate-900"
+                      >
+                        {u.value}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
               </select>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as any)}
-                className="h-9 px-3.5 rounded-full border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#080d1a] text-xs font-semibold outline-none focus:border-cyan-500 cursor-pointer"
+            <div className="flex items-center gap-2 shrink-0">
+              <GradientPillButton
+                variant={showFilters || activeFiltersCount > 0 ? "primary" : "secondary"}
+                size="md"
+                onClick={() => setShowFilters(!showFilters)}
+                className="flex-1 sm:flex-none"
               >
-                <option value="date">Date Added</option>
-                <option value="name">Name</option>
-                <option value="quantity">Quantity</option>
-              </select>
+                <Filter className="w-4 h-4" />
+                <span>Filters</span>
+                {activeFiltersCount > 0 && (
+                  <span className="rounded-full bg-black/25 px-1.5 py-0.2 text-[10px] font-mono font-bold">
+                    {activeFiltersCount}
+                  </span>
+                )}
+              </GradientPillButton>
 
-              <button
-                type="button"
-                onClick={() => setSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))}
-                title="Toggle sort direction"
-                className="flex size-9 items-center justify-center rounded-full border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#080d1a] hover:border-cyan-500/50 transition-colors cursor-pointer"
+              <GradientPillButton
+                variant="secondary"
+                size="md"
+                onClick={handleOpenValueAgent}
+                title="Analyze missing component values using local Ollama AI"
+                className="flex-1 sm:flex-none"
               >
-                <ArrowUpDown
-                  className={cn(
-                    "w-3.5 h-3.5 transition-transform duration-200",
-                    sortOrder === "asc" && "rotate-180 text-cyan-500"
-                  )}
-                />
-              </button>
+                <Bot className="w-4 h-4 text-blue-500" />
+                <span>AI Values</span>
+              </GradientPillButton>
             </div>
           </div>
-        </div>
 
         {/* Expanded Multi-Select Filters */}
         <AnimatePresence>
@@ -854,7 +891,42 @@ export function Inventory() {
                   )}
                 </div>
 
-                <div className="md:col-span-3 flex justify-end">
+                <div className="md:col-span-3 flex flex-wrap items-center justify-between gap-3 pt-1">
+                  {/* Stock Health Filter Pills */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mr-1">
+                      Stock:
+                    </span>
+                    {[
+                      { value: "", label: "All" },
+                      { value: "in_stock", label: "In Stock" },
+                      { value: "low_stock", label: "Low Stock" },
+                      { value: "out_of_stock", label: "Empty" },
+                    ].map((opt) => {
+                      const active = (filterParam || "") === opt.value;
+                      return (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => {
+                            const next = new URLSearchParams(searchParams);
+                            if (opt.value) next.set("filter", opt.value);
+                            else next.delete("filter");
+                            setSearchParams(next);
+                          }}
+                          className={cn(
+                            "px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer border",
+                            active
+                              ? "bg-gradient-to-r from-blue-600 to-indigo-800 text-white border-blue-400/30 shadow-sm"
+                              : "bg-slate-100/80 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-white/10 hover:border-blue-500/40"
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
                   <button
                     type="button"
                     onClick={clearFilters}
@@ -871,7 +943,7 @@ export function Inventory() {
 
         {/* Low Stock Active Banner */}
         {filterParam === "low_stock" && (
-          <div className="mt-4 flex items-center justify-between rounded-xl border border-amber-500/30 bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-transparent px-4 py-2.5 text-xs sm:text-sm text-amber-700 dark:text-amber-300">
+          <div className="mt-1 flex items-center justify-between rounded-xl border border-amber-500/30 bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-transparent px-4 py-2.5 text-xs sm:text-sm text-amber-700 dark:text-amber-300">
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
               <span className="font-semibold">
@@ -892,6 +964,95 @@ export function Inventory() {
             </button>
           </div>
         )}
+        </div>
+      </div>
+
+      {/* Clean Results Toolbar: Count on left, Sort + Page Size + Compact Pager on right */}
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5 px-1">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <span className="font-mono">
+            Showing{" "}
+            <strong className="text-slate-900 dark:text-white">
+              {totalItems === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1}–
+              {Math.min(currentPage * itemsPerPage, totalItems)}
+            </strong>{" "}
+            of <strong className="text-slate-900 dark:text-white">{totalItems}</strong> SKUs
+          </span>
+          {(valueFilter || unitFilter) && (
+            <TechBadge tone="cyan" mono>
+              {valueFilter || "*"} {unitFilter === "__missing__" ? "(no value)" : unitFilter}
+            </TechBadge>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as any)}
+              className="h-8 px-3 rounded-full border border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-[#0c1222]/80 text-xs font-semibold outline-none focus:border-blue-500 cursor-pointer"
+            >
+              <option value="date">Date Added</option>
+              <option value="name">Name</option>
+              <option value="quantity">Quantity</option>
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))}
+              title="Toggle sort direction"
+              className="flex size-8 items-center justify-center rounded-full border border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-[#0c1222]/80 hover:border-blue-500/50 transition-colors cursor-pointer"
+            >
+              <ArrowUpDown
+                className={cn(
+                  "w-3.5 h-3.5 transition-transform duration-200",
+                  sortOrder === "asc" && "rotate-180 text-blue-500"
+                )}
+              />
+            </button>
+          </div>
+
+          <select
+            value={itemsPerPage}
+            onChange={(e) => {
+              setItemsPerPage(Number(e.target.value));
+              setCurrentPage(1);
+            }}
+            className="h-8 px-2.5 rounded-full border border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-[#0c1222]/80 text-xs font-mono font-semibold outline-none focus:border-blue-500 cursor-pointer"
+            title="Items per page"
+          >
+            <option value={10}>10 / pg</option>
+            <option value={20}>20 / pg</option>
+            <option value={50}>50 / pg</option>
+            <option value={100}>100 / pg</option>
+          </select>
+
+          {totalPages > 1 && (
+            <div className="flex items-center gap-1 rounded-full border border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-[#0c1222]/80 px-1 py-0.5">
+              <button
+                type="button"
+                disabled={currentPage === 1}
+                onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
+                className="p-1 rounded-full hover:bg-slate-100 dark:hover:bg-white/10 disabled:opacity-30 transition-colors cursor-pointer"
+                title="Previous Page"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <span className="text-[11px] font-mono font-semibold px-1.5 text-slate-600 dark:text-slate-300">
+                {currentPage}/{totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={currentPage === totalPages}
+                onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
+                className="p-1 rounded-full hover:bg-slate-100 dark:hover:bg-white/10 disabled:opacity-30 transition-colors cursor-pointer"
+                title="Next Page"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Component Spotlight Grid */}
@@ -1025,13 +1186,20 @@ export function Inventory() {
                   <div className="p-4 flex flex-col flex-1 justify-between gap-3">
                     <div>
                       <div className="flex items-center justify-between gap-1.5 mb-1">
-                        <p className="text-[11px] font-semibold text-cyan-600 dark:text-cyan-400 truncate">
+                        <p className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 truncate">
                           {categoryName}
                           {subcategoryName ? ` › ${subcategoryName}` : ""}
                         </p>
-                        <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                          #{comp.id}
-                        </span>
+                        {comp.value ? (
+                          <TechBadge tone="cyan" mono>
+                            {comp.value}
+                            {comp.unit ? ` ${comp.unit}` : ""}
+                          </TechBadge>
+                        ) : (
+                          <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                            #{comp.id}
+                          </span>
+                        )}
                       </div>
 
                       <h3
@@ -1175,8 +1343,8 @@ export function Inventory() {
                   className={cn(
                     "size-9 rounded-full flex items-center justify-center text-xs font-mono font-bold transition-all cursor-pointer",
                     active
-                      ? "bg-gradient-to-r from-cyan-500 to-indigo-600 text-white shadow-[0_6px_18px_-4px_rgba(14,165,233,0.6),inset_0_1px_0_0_rgba(255,255,255,0.4)]"
-                      : "border border-slate-200 dark:border-white/10 bg-white/80 dark:bg-white/[0.03] hover:border-cyan-500/40"
+                      ? "bg-gradient-to-r from-blue-600 to-indigo-800 text-white shadow-[0_6px_18px_-4px_rgba(37,99,235,0.55),inset_0_1px_0_0_rgba(255,255,255,0.3)]"
+                      : "border border-slate-200 dark:border-white/10 bg-white/80 dark:bg-white/[0.03] hover:border-blue-500/40"
                   )}
                 >
                   {pageNum}
@@ -1298,6 +1466,13 @@ export function Inventory() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <AgenticValueAnalyzerModal
+        isOpen={showValueAgentModal}
+        onClose={() => setShowValueAgentModal(false)}
+        components={allCatalogComponents}
+        onUpdated={fetchComponents}
+      />
     </motion.main>
   );
 }

@@ -194,6 +194,8 @@ export function AddComponent() {
     description: "",
     quantity: 0,
     price: "",
+    value: "",
+    unit: "",
     storageLocation: "",
     packetReference: "",
     referenceUrl: ""
@@ -408,6 +410,8 @@ export function AddComponent() {
             component.price !== null && component.price !== undefined
               ? String(component.price)
               : "",
+          value: component.value ? String(component.value) : "",
+          unit: component.unit ? String(component.unit) : "",
           storageLocation:
             typeof component.location === "object"
               ? component.location?.id?.toString() || ""
@@ -620,6 +624,8 @@ export function AddComponent() {
       description: "",
       quantity: 0,
       price: "",
+      value: "",
+      unit: "",
       storageLocation: locations.length > 0 ? locations[0].id.toString() : "",
       packetReference: "",
       referenceUrl: ""
@@ -1357,6 +1363,14 @@ export function AddComponent() {
           description: formData.description,
           quantity_available: item.quantity,
           price: parsedPrice !== null && !isNaN(parsedPrice) ? parsedPrice : null,
+          value: isBatchMode
+            ? item.value || null
+            : formData.value.trim() || null,
+          unit: isBatchMode
+            ? item.unit || null
+            : formData.value.trim()
+            ? formData.unit.trim() || null
+            : null,
           location:
             formData.storageLocation && formData.storageLocation !== "0"
               ? formData.storageLocation

@@ -39,6 +39,8 @@ export interface Component {
   type: number | ComponentType; // Type ID or Type object
   barcode: string | null;
   price?: number | null;
+  value?: string | null;
+  unit?: string | null;
   other_images?: ComponentFile[];
   other_files?: ComponentFile[];
   date_created?: string;

@@ -13,6 +13,7 @@ import { createMockDirectusRouter } from "./server/mockDirectus.ts";
 import { getLcscComponentDetails, searchCatalogComponents } from "./server/lcsc.ts";
 import { setupScannerWebSocket, getLocalNetworkAddresses } from "./server/scannerWs.ts";
 import { estimateComponentPrice } from "./server/autoPrice.ts";
+import { getOllamaStatus, extractComponentValueWithOllama } from "./src/lib/ollama.ts";
 
 dotenv.config();
 
@@ -461,6 +462,26 @@ async function startServer() {
     } catch (err: any) {
       console.error("[API] Auto-price error:", err.message);
       res.status(500).json({ error: err.message || "Failed to estimate price" });
+    }
+  });
+
+  // Local Ollama Status & Value/Unit Extraction Endpoints
+  app.get("/api/ollama/status", async (_req, res) => {
+    const status = await getOllamaStatus();
+    res.json(status);
+  });
+
+  app.post("/api/ollama/extract-value", async (req, res) => {
+    const { component, model } = req.body || {};
+    if (!component || !component.name) {
+      return res.status(400).json({ error: "Component object with 'name' is required" });
+    }
+    try {
+      const result = await extractComponentValueWithOllama(component, model);
+      res.json(result);
+    } catch (err: any) {
+      console.error("[API] Ollama extract-value error:", err.message);
+      res.status(500).json({ error: err.message || "Failed to extract value via Ollama" });
     }
   });
 

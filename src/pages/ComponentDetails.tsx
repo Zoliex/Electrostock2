@@ -468,6 +468,12 @@ export function ComponentDetails() {
                 {packageName}
               </TechBadge>
             )}
+            {component.value && (
+              <TechBadge tone="cyan" mono size="sm">
+                {component.value}
+                {component.unit ? ` ${component.unit}` : ""}
+              </TechBadge>
+            )}
           </div>
           <p className="text-sm text-slate-500 dark:text-slate-400">
             Technical datasheet, electrical parameters, and storage telemetry.

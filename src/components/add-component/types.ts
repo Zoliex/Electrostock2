@@ -8,6 +8,8 @@ export interface ComponentFormData {
   description: string;
   quantity: number;
   price?: string;
+  value: string;
+  unit: string;
   storageLocation: string;
   packetReference: string;
   referenceUrl: string;
