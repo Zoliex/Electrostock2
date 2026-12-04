@@ -79,6 +79,7 @@ class LocalAiAgent {
   private chatActive = false;
   private preemptedByChat = false;
   private ragCache: { fetchedAt: number; comps: any[]; types: any[] } | null = null;
+  private ragInFlight: Promise<{ comps: any[]; types: any[] }> | null = null;
   private liveDebugStream: LiveDebugStream | null = null;
 
   constructor() {
@@ -302,7 +303,7 @@ class LocalAiAgent {
     this.currentTask = "Stage 1: Asking Qwen which metric each category needs...";
     const nextMetrics: Record<number, string> = {};
     const validIdSet = new Set(allIds);
-    const BATCH_SIZE = 12;
+    const BATCH_SIZE = 8;
 
     try {
       for (let i = 0; i < types.length; i += BATCH_SIZE) {
@@ -343,68 +344,95 @@ Return ONLY valid JSON mapping each ID string to its short metric string or null
           partialResponse: "",
         };
 
-        const res = await fetch(`${DEFAULT_OLLAMA_URL}/api/chat`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal,
-          body: JSON.stringify({
-            model,
-            stream: true,
-            format: "json",
-            keep_alive: "30m",
-            options: { temperature: 0.1, num_ctx: 1536, num_thread: 4, num_predict: 260 },
-            messages: [{ role: "user", content: prompt }],
-          }),
-        });
+        try {
+          const res = await fetch(`${DEFAULT_OLLAMA_URL}/api/chat`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal,
+            body: JSON.stringify({
+              model,
+              stream: true,
+              format: "json",
+              keep_alive: "30m",
+              options: { temperature: 0.1, num_ctx: 1536, num_thread: 4, num_predict: 420 },
+              messages: [{ role: "user", content: prompt }],
+            }),
+          });
 
-        if (!res.ok || !res.body) {
-          throw new Error(`Ollama Stage 1 error ${res.status}`);
-        }
+          if (!res.ok || !res.body) {
+            throw new Error(`Ollama Stage 1 error ${res.status}`);
+          }
 
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buf = "";
-        let raw = "";
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buf += decoder.decode(value, { stream: true });
-          const lines = buf.split("\n");
-          buf = lines.pop() || "";
-          for (const line of lines) {
-            const tr = line.trim();
-            if (!tr) continue;
-            try {
-              const p = JSON.parse(tr);
-              if (p?.message?.content) {
-                raw += p.message.content;
-                if (this.liveDebugStream) {
-                  this.liveDebugStream.partialResponse = raw;
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = "";
+          let raw = "";
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            const lines = buf.split("\n");
+            buf = lines.pop() || "";
+            for (const line of lines) {
+              const tr = line.trim();
+              if (!tr) continue;
+              try {
+                const p = JSON.parse(tr);
+                if (p?.message?.content) {
+                  raw += p.message.content;
+                  if (this.liveDebugStream) {
+                    this.liveDebugStream.partialResponse = raw;
+                  }
                 }
+              } catch {
+                // ignore partial line
               }
-            } catch {
-              // ignore partial line
             }
           }
-        }
 
-        const parsed = JSON.parse(raw || "{}");
-        for (const [k, v] of Object.entries(parsed)) {
-          const idNum = Number(k);
-          if (validIdSet.has(idNum) && typeof v === "string" && v.trim() && v.trim().toLowerCase() !== "null") {
-            nextMetrics[idNum] = v.trim().slice(0, 48);
+          let parsed: Record<string, any> = {};
+          try {
+            parsed = JSON.parse(raw || "{}");
+          } catch {
+            // Resilient regex extraction if Qwen emitted slightly malformed JSON
+            const re = /["'](\d+)["']\s*:\s*(?:"([^"]*)"|null)/g;
+            let m: RegExpExecArray | null;
+            while ((m = re.exec(raw)) !== null) {
+              if (m[2] !== undefined) parsed[m[1]] = m[2];
+            }
           }
-        }
 
-        this.pushDebugLog({
-          id: `dbg-${Date.now()}-${i}`,
-          timestamp: new Date().toISOString(),
-          task: `Stage 1: Classify categories (${batch.length} items)`,
-          model,
-          durationMs: Date.now() - started,
-          prompt: categoryList,
-          rawResponse: raw,
-        });
+          for (const [k, v] of Object.entries(parsed)) {
+            const idNum = Number(k);
+            if (validIdSet.has(idNum) && typeof v === "string" && v.trim() && v.trim().toLowerCase() !== "null") {
+              nextMetrics[idNum] = v.trim().slice(0, 48);
+            }
+          }
+
+          this.pushDebugLog({
+            id: `dbg-${Date.now()}-${i}`,
+            timestamp: new Date().toISOString(),
+            task: `Stage 1: Classify categories (${batch.length} items)`,
+            model,
+            durationMs: Date.now() - started,
+            prompt: categoryList,
+            rawResponse: raw,
+          });
+        } catch (batchErr: any) {
+          if (batchErr?.name === "AbortError" || signal.aborted) {
+            throw batchErr;
+          }
+          this.pushDebugLog({
+            id: `dbg-${Date.now()}-${i}`,
+            timestamp: new Date().toISOString(),
+            task: `Stage 1: Classify categories (${batch.length} items)`,
+            model,
+            durationMs: Date.now() - started,
+            prompt: categoryList,
+            rawResponse: "",
+            error: batchErr?.message || "Batch failed",
+          });
+        }
       }
 
       const eligibleIds = Object.keys(nextMetrics).map(Number);
@@ -909,17 +937,27 @@ Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason
 
   private async getCachedInventoryForRag(): Promise<{ comps: any[]; types: any[] }> {
     const now = Date.now();
-    if (this.ragCache && now - this.ragCache.fetchedAt < 30000) {
+    if (this.ragCache && now - this.ragCache.fetchedAt < 120000) {
       return { comps: this.ragCache.comps, types: this.ragCache.types };
     }
-    const [compsResp, typesResp] = await Promise.all([
-      this.directusFetch("/items/components?fields=id,name,quantity_available,value,unit,type.name,type.subcategory,location.name&limit=-1"),
-      this.directusFetch("/items/components_types?fields=id,name,subcategory&limit=-1"),
-    ]);
-    const comps: any[] = compsResp?.data || [];
-    const types: any[] = typesResp?.data || [];
-    this.ragCache = { fetchedAt: now, comps, types };
-    return { comps, types };
+    if (this.ragInFlight) {
+      return this.ragInFlight;
+    }
+    this.ragInFlight = (async () => {
+      try {
+        const [compsResp, typesResp] = await Promise.all([
+          this.directusFetch("/items/components?fields=id,name,quantity_available,value,unit,type.id,type.name,type.subcategory,location.name&limit=-1"),
+          this.directusFetch("/items/components_types?fields=id,name,subcategory&limit=-1"),
+        ]);
+        const comps: any[] = compsResp?.data || [];
+        const types: any[] = typesResp?.data || [];
+        this.ragCache = { fetchedAt: Date.now(), comps, types };
+        return { comps, types };
+      } finally {
+        this.ragInFlight = null;
+      }
+    })();
+    return this.ragInFlight;
   }
 
   private async buildSmartRagContext(userQuery: string): Promise<string> {

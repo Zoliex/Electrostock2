@@ -70,11 +70,10 @@ export function Categories() {
       const types = fetchedTypes as ComponentType[];
 
       const stats = types.map((type) => {
-        const typeComponents = components.filter(
-          (c) =>
-            (typeof c.type === "object" && c.type !== null && c.type.id === type.id) ||
-            (typeof c.type === "number" && c.type === type.id)
-        );
+        const typeComponents = components.filter((c) => {
+          const tid = typeof c.type === "object" && c.type !== null ? c.type.id : c.type;
+          return tid !== null && tid !== undefined && Number(tid) === Number(type.id);
+        });
 
         const firstImageComp = typeComponents.find((c) => c.main_image);
 
