@@ -15,7 +15,8 @@ export default defineConfig(({mode}) => {
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg'],
         workbox: {
-          maximumFileSizeToCacheInBytes: 5000000 // 5MB
+          maximumFileSizeToCacheInBytes: 5000000, // 5MB
+          navigateFallbackDenylist: [/^\/directus/, /^\/api/],
         },
         manifest: {
           name: 'ElectroStock',

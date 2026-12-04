@@ -279,7 +279,7 @@ export function PlaceholdersAndVanishInput({
             type="submit"
             disabled={!activeValue}
             aria-label="Rechercher"
-            className="flex size-7 items-center justify-center rounded-full bg-gradient-to-r from-cyan-500 to-indigo-600 text-white shadow-sm transition-all disabled:opacity-25 cursor-pointer disabled:cursor-default hover:brightness-110"
+            className="flex size-7 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 to-indigo-800 text-white shadow-sm transition-all disabled:opacity-25 cursor-pointer disabled:cursor-default hover:brightness-110"
           >
             <ArrowRight className="w-3.5 h-3.5" />
           </button>

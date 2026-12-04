@@ -204,8 +204,19 @@ export function Boxes() {
             </p>
           </div>
         ) : (
-          filteredBoxes.map((box) => (
-            <CardSpotlight key={box.id} className="p-5 flex flex-col">
+          filteredBoxes.map((box, idx) => (
+            <motion.div
+              key={box.id}
+              initial={{ opacity: 0, y: 20, scale: 0.97 }}
+              whileInView={{ opacity: 1, y: 0, scale: 1 }}
+              viewport={{ once: true, amount: 0.12 }}
+              transition={{
+                duration: 0.35,
+                delay: Math.min((idx % 6) * 0.04, 0.2),
+                ease: [0.22, 1, 0.36, 1],
+              }}
+            >
+            <CardSpotlight className="p-5 flex flex-col h-full">
               <div className="flex flex-col h-full justify-between gap-4">
                 <div>
                   <div className="flex justify-between items-start gap-3">
@@ -270,6 +281,7 @@ export function Boxes() {
                 </div>
               </div>
             </CardSpotlight>
+            </motion.div>
           ))
         )}
       </div>

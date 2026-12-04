@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { createPortal } from "react-dom";
 import {
   X,
   UploadCloud,
@@ -64,7 +65,6 @@ import {
 import { MobileBatchBagScanner } from "./MobileBatchBagScanner";
 import { GradientPillButton } from "../ui/gradient-pill-button";
 import { TechBadge } from "../ui/tech-badge";
-import { AmbientBackground } from "../ui/grid-and-dot-background";
 
 export const ORDER_IMPORT_STORAGE_KEY = "electrostock_lcsc_order_import_v1";
 const SCANNER_SESSION_KEY = "electrostock_scanner_session_id";
@@ -1390,11 +1390,14 @@ export const LcscOrderImportModal: React.FC<LcscOrderImportModalProps> = ({
     0
   );
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === "undefined") return null;
 
-  return (
-    <div className="fixed inset-0 z-50 w-screen h-screen bg-[#f8fafc] dark:bg-[#060913] flex flex-col overflow-hidden animate-in fade-in duration-150">
-      <AmbientBackground variant="dots" />
+  return createPortal(
+    <div className="fixed inset-0 z-[110] w-screen h-screen bg-[#f8fafc] dark:bg-[#060913] flex flex-col overflow-hidden animate-in fade-in duration-150">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-dot-pattern [mask-image:radial-gradient(ellipse_80%_70%_at_50%_20%,black_35%,transparent_100%)]"
+      />
 
       {/* Full-Screen Header */}
       <div className="relative z-10 px-4 sm:px-6 py-3.5 border-b border-slate-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-3 bg-white/85 dark:bg-[#090e1c]/90 backdrop-blur-xl shrink-0">
@@ -1813,12 +1816,12 @@ export const LcscOrderImportModal: React.FC<LcscOrderImportModalProps> = ({
                   </div>
                 </div>
 
-                {/* Action Buttons: Batch Camera, Remote Phone WebSocket, Help */}
+                {/* Action Buttons: Batch Camera & Help */}
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setShowBatchCameraModal(true)}
-                    className="text-xs sm:text-sm font-bold text-white flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary hover:brightness-110 shadow-sm transition-all cursor-pointer"
+                    className="text-xs sm:text-sm font-bold text-white flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-gradient-to-r from-blue-600 to-indigo-800 hover:brightness-110 shadow-sm transition-all cursor-pointer"
                     title="Ouvrir la caméra en mode Batch avec sélection de l'objectif et liste des composants restants"
                   >
                     <Camera className="w-4 h-4 shrink-0" />
@@ -1827,28 +1830,10 @@ export const LcscOrderImportModal: React.FC<LcscOrderImportModalProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => setShowRemotePhonePanel((v) => !v)}
-                    className={`text-xs sm:text-sm font-bold flex items-center gap-1.5 px-3.5 py-2 rounded-xl border transition-all cursor-pointer ${
-                      showRemotePhonePanel || connectedPhonesCount > 0
-                        ? "bg-emerald-500 text-slate-950 border-emerald-400 shadow-sm"
-                        : "bg-slate-800 hover:bg-slate-700 text-emerald-300 border-emerald-500/40"
-                    }`}
-                    title="Utiliser la caméra de votre téléphone pour scanner en direct vers ce PC via WebSocket"
-                  >
-                    <Smartphone className="w-4 h-4 shrink-0" />
-                    <span>
-                      {connectedPhonesCount > 0
-                        ? `Téléphone lié (${connectedPhonesCount})`
-                        : "Scanner avec Téléphone (WebSocket)"}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
                     onClick={() => setShowBarcodeHelp((v) => !v)}
-                    className="text-xs sm:text-sm text-slate-300 hover:text-white flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 cursor-pointer"
+                    className="text-xs sm:text-sm text-slate-300 hover:text-white flex items-center gap-1.5 px-3 py-2 rounded-full bg-slate-800 border border-slate-700 cursor-pointer"
                   >
-                    <HelpCircle className="w-4 h-4 text-primary shrink-0" />
+                    <HelpCircle className="w-4 h-4 text-blue-400 shrink-0" />
                     <span className="hidden sm:inline">Aide codes sachets</span>
                   </button>
                 </div>
@@ -2224,6 +2209,7 @@ export const LcscOrderImportModal: React.FC<LcscOrderImportModalProps> = ({
           />
         </div>
       )}
-    </div>
+    </div>,
+    document.body
   );
 };

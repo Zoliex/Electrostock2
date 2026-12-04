@@ -49,7 +49,7 @@ export function AnimatedPillTabs<T extends string>({
               <motion.span
                 layoutId={layoutId}
                 transition={{ type: "spring", stiffness: 420, damping: 30 }}
-                className="absolute inset-0 rounded-full bg-gradient-to-r from-cyan-500 via-sky-500 to-indigo-600 shadow-[0_4px_14px_-3px_rgba(14,165,233,0.5),inset_0_1px_0_0_rgba(255,255,255,0.35)]"
+                className="absolute inset-0 rounded-full bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 shadow-[0_4px_14px_-3px_rgba(37,99,235,0.5),inset_0_1px_0_0_rgba(255,255,255,0.28)]"
               />
             )}
             <span className="relative z-10 inline-flex items-center gap-1.5">

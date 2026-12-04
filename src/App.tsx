@@ -4,6 +4,7 @@
  */
 
 import { BrowserRouter as Router, Routes, Route, useNavigate, useLocation } from "react-router-dom";
+import { AnimatePresence, motion } from "motion/react";
 import { Toaster } from "sonner";
 import ScrollToTop from "./components/ScrollToTop";
 import { AppShell } from "./components/AppShell";
@@ -18,7 +19,6 @@ import { AddComponent } from "./pages/AddComponent";
 import { BatchBarcodes } from "./pages/BatchBarcodes";
 import { Boxes } from "./pages/Boxes";
 import { Settings } from "./pages/Settings";
-import { RemoteScanner } from "./pages/RemoteScanner";
 import { useEffect, useState } from "react";
 import { ServerCrash, RefreshCw } from "lucide-react";
 
@@ -76,15 +76,7 @@ function AppContent() {
             window.location.pathname.includes("/remote-scan");
 
           if (activeTag !== "INPUT" && activeTag !== "TEXTAREA" && !isAddOrEditPage) {
-            const sessionMatch =
-              buffer.match(/[?&]session=([A-Za-z0-9_-]+)/i) ||
-              buffer.match(/^SESSION:([A-Za-z0-9_-]+)$/i);
-            if (buffer.includes("/remote-scan") || sessionMatch) {
-              const sid = sessionMatch ? sessionMatch[1].toUpperCase() : "AUTO";
-              navigate(`/remote-scan?session=${encodeURIComponent(sid)}`);
-            } else {
-              navigate(`/inventory?q=${encodeURIComponent(buffer)}`);
-            }
+            navigate(`/inventory?q=${encodeURIComponent(buffer)}`);
           }
         }
         buffer = "";
@@ -96,15 +88,6 @@ function AppContent() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [navigate]);
-
-  if (location.pathname.startsWith("/remote-scan")) {
-    return (
-      <div className="min-h-screen w-full bg-slate-950 text-white font-display">
-        <Toaster position="top-center" richColors />
-        <RemoteScanner />
-      </div>
-    );
-  }
 
   if (isBackendDown) {
     return (
@@ -148,18 +131,28 @@ function AppContent() {
         toastOptions={{ className: "font-sans" }}
       />
       <AppShell>
-        <Routes>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/inventory" element={<Inventory />} />
-          <Route path="/inventory/add" element={<AddComponent />} />
-          <Route path="/inventory/edit/:id" element={<AddComponent />} />
-          <Route path="/inventory/:id" element={<ComponentDetails />} />
-          <Route path="/categories" element={<Categories />} />
-          <Route path="/boxes" element={<Boxes />} />
-          <Route path="/barcodes" element={<BatchBarcodes />} />
-          <Route path="/settings" element={<Settings />} />
-          <Route path="/remote-scan" element={<RemoteScanner />} />
-        </Routes>
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={location.pathname}
+            initial={{ opacity: 0, y: 12, filter: "blur(4px)" }}
+            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+            exit={{ opacity: 0, y: -8, filter: "blur(2px)" }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="flex-1 flex flex-col"
+          >
+            <Routes location={location}>
+              <Route path="/" element={<Dashboard />} />
+              <Route path="/inventory" element={<Inventory />} />
+              <Route path="/inventory/add" element={<AddComponent />} />
+              <Route path="/inventory/edit/:id" element={<AddComponent />} />
+              <Route path="/inventory/:id" element={<ComponentDetails />} />
+              <Route path="/categories" element={<Categories />} />
+              <Route path="/boxes" element={<Boxes />} />
+              <Route path="/barcodes" element={<BatchBarcodes />} />
+              <Route path="/settings" element={<Settings />} />
+            </Routes>
+          </motion.div>
+        </AnimatePresence>
       </AppShell>
     </>
   );

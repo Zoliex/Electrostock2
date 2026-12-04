@@ -11,27 +11,27 @@ export type BadgeTone =
   | "slate";
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
-  cyan: "bg-gradient-to-r from-cyan-500/15 via-sky-500/10 to-blue-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/30 dark:border-cyan-400/30",
+  cyan: "bg-gradient-to-r from-blue-600/15 via-blue-500/10 to-sky-500/15 text-blue-700 dark:text-blue-300 border-blue-500/25 dark:border-blue-400/25",
   emerald:
-    "bg-gradient-to-r from-emerald-500/15 via-teal-500/10 to-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 dark:border-emerald-400/30",
+    "bg-gradient-to-r from-emerald-500/12 via-teal-500/8 to-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/25 dark:border-emerald-400/25",
   amber:
-    "bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35 dark:border-amber-400/30",
-  red: "bg-gradient-to-r from-rose-500/15 via-red-500/10 to-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35 dark:border-rose-400/30",
+    "bg-gradient-to-r from-amber-500/12 via-orange-500/8 to-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/30 dark:border-amber-400/25",
+  red: "bg-gradient-to-r from-rose-500/15 via-red-500/10 to-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30 dark:border-rose-400/25",
   indigo:
-    "bg-gradient-to-r from-indigo-500/15 via-violet-500/10 to-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30 dark:border-indigo-400/30",
+    "bg-gradient-to-r from-blue-500/12 via-slate-500/10 to-blue-600/12 text-blue-700 dark:text-sky-300 border-blue-500/20 dark:border-sky-400/20",
   purple:
-    "bg-gradient-to-r from-purple-500/15 via-fuchsia-500/10 to-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/30 dark:border-purple-400/30",
+    "bg-gradient-to-r from-blue-600/12 via-indigo-500/10 to-blue-500/12 text-blue-700 dark:text-blue-300 border-blue-500/25 dark:border-blue-400/25",
   slate:
     "bg-gradient-to-r from-slate-500/12 via-slate-500/8 to-slate-500/12 text-slate-700 dark:text-slate-300 border-slate-300/70 dark:border-white/12",
 };
 
 const DOT_CLASSES: Record<BadgeTone, string> = {
-  cyan: "bg-cyan-500 dark:bg-cyan-400",
+  cyan: "bg-blue-500 dark:bg-blue-400",
   emerald: "bg-emerald-500 dark:bg-emerald-400",
   amber: "bg-amber-500 dark:bg-amber-400",
   red: "bg-rose-500 dark:bg-rose-400",
-  indigo: "bg-indigo-500 dark:bg-indigo-400",
-  purple: "bg-purple-500 dark:bg-purple-400",
+  indigo: "bg-blue-500 dark:bg-sky-400",
+  purple: "bg-blue-500 dark:bg-blue-400",
   slate: "bg-slate-400",
 };
 

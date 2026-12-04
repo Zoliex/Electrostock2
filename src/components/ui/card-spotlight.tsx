@@ -11,7 +11,7 @@ export interface CardSpotlightProps extends React.HTMLAttributes<HTMLDivElement>
 export function CardSpotlight({
   children,
   radius = 280,
-  spotlightColor = "rgba(14, 165, 233, 0.16)",
+  spotlightColor = "rgba(37, 99, 235, 0.14)",
   className,
   onMouseMove,
   ...props
@@ -31,7 +31,7 @@ export function CardSpotlight({
     <div
       onMouseMove={handleMouseMove}
       className={cn(
-        "group/spotlight relative rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-[#0c1222]/85 backdrop-blur-xl shadow-[0_8px_30px_-12px_rgba(15,23,42,0.12)] dark:shadow-[0_12px_36px_-14px_rgba(0,0,0,0.65)] transition-colors duration-300 hover:border-cyan-500/40 dark:hover:border-cyan-400/35 overflow-hidden",
+        "group/spotlight relative rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-[#0c1222]/85 backdrop-blur-xl shadow-[0_8px_30px_-12px_rgba(15,23,42,0.12)] dark:shadow-[0_12px_36px_-14px_rgba(0,0,0,0.65)] transition-colors duration-300 hover:border-blue-500/40 dark:hover:border-blue-400/35 overflow-hidden",
         className
       )}
       {...props}
@@ -39,7 +39,7 @@ export function CardSpotlight({
       {/* Top 1px subtle highlight edge */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-cyan-400/30 to-transparent opacity-60 group-hover/spotlight:opacity-100 transition-opacity"
+        className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-blue-400/30 to-transparent opacity-60 group-hover/spotlight:opacity-100 transition-opacity"
       />
 
       {/* Mouse-tracking radial spotlight */}

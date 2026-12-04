@@ -254,28 +254,45 @@ export function Categories() {
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-          {filteredCategories.map((cat) => (
-            <CardSpotlight key={cat.id} className="p-4 flex flex-col">
+          {filteredCategories.map((cat, idx) => (
+            <motion.div
+              key={cat.id}
+              initial={{ opacity: 0, y: 20, scale: 0.97 }}
+              whileInView={{ opacity: 1, y: 0, scale: 1 }}
+              viewport={{ once: true, amount: 0.12 }}
+              transition={{
+                duration: 0.35,
+                delay: Math.min((idx % 8) * 0.04, 0.24),
+                ease: [0.22, 1, 0.36, 1],
+              }}
+            >
+            <CardSpotlight className="p-4 flex flex-col h-full">
               <div className="flex flex-col h-full">
-                {/* Visual Preview Tile */}
-                <div className="aspect-[16/10] w-full rounded-xl bg-slate-100/90 dark:bg-slate-900/90 border border-slate-200/70 dark:border-white/8 overflow-hidden mb-4 relative bg-grid-pattern">
+                {/* Visual Preview Tile — full-bleed cover image, no grey frame */}
+                <div
+                  className={`aspect-[16/10] w-full rounded-xl overflow-hidden mb-4 relative ${
+                    cat.image
+                      ? "bg-white border border-slate-200/70 dark:border-white/10"
+                      : "bg-slate-100/90 dark:bg-slate-900/90 border border-slate-200/70 dark:border-white/8 bg-grid-pattern"
+                  }`}
+                >
                   {cat.image ? (
                     <img
                       alt={cat.title}
                       src={cat.image}
-                      className="w-full h-full object-contain p-3 transition-transform duration-500 group-hover/spotlight:scale-105 relative z-10"
+                      className="w-full h-full object-cover transition-transform duration-500 group-hover/spotlight:scale-105 relative z-10"
                     />
                   ) : (
-                    <div className="absolute inset-0 flex items-center justify-center text-cyan-500/40 group-hover/spotlight:scale-110 transition-transform duration-300 z-10">
+                    <div className="absolute inset-0 flex items-center justify-center text-blue-500/40 group-hover/spotlight:scale-110 transition-transform duration-300 z-10">
                       <Layers className="w-12 h-12" />
                     </div>
                   )}
 
-                  {/* Count pill top-left */}
+                  {/* Solid high-contrast count pill top-left */}
                   <div className="absolute top-2.5 left-2.5 z-20">
-                    <TechBadge tone={cat.count > 0 ? "cyan" : "slate"} mono>
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-950/88 text-white border border-white/20 px-2.5 py-0.5 text-[11px] font-mono font-semibold shadow-md backdrop-blur-md">
                       {cat.count} {cat.count === 1 ? "part" : "parts"}
-                    </TechBadge>
+                    </span>
                   </div>
 
                   {/* Actions Overlay top-right */}
@@ -333,6 +350,7 @@ export function Categories() {
                 </div>
               </div>
             </CardSpotlight>
+            </motion.div>
           ))}
 
           {/* Add New Category Card */}

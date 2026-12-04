@@ -8,15 +8,15 @@ export type PillSize = "xs" | "sm" | "md" | "lg";
 
 const VARIANT_CLASSES: Record<PillVariant, string> = {
   primary:
-    "bg-gradient-to-r from-cyan-500 via-sky-500 to-indigo-600 text-white border border-cyan-300/30 shadow-[0_8px_24px_-6px_rgba(14,165,233,0.5),inset_0_1px_0_0_rgba(255,255,255,0.4)] hover:shadow-[0_10px_28px_-4px_rgba(14,165,233,0.68),inset_0_1px_0_0_rgba(255,255,255,0.55)] hover:brightness-110",
+    "bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 text-white border border-blue-400/25 shadow-[0_6px_20px_-6px_rgba(37,99,235,0.55),inset_0_1px_0_0_rgba(255,255,255,0.3)] hover:shadow-[0_8px_24px_-4px_rgba(37,99,235,0.7),inset_0_1px_0_0_rgba(255,255,255,0.45)] hover:brightness-110",
   emerald:
-    "bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-600 text-white border border-emerald-300/30 shadow-[0_8px_24px_-6px_rgba(16,185,129,0.45),inset_0_1px_0_0_rgba(255,255,255,0.38)] hover:shadow-[0_10px_28px_-4px_rgba(16,185,129,0.65),inset_0_1px_0_0_rgba(255,255,255,0.5)] hover:brightness-110",
+    "bg-gradient-to-r from-blue-700 via-sky-700 to-cyan-700 text-white border border-sky-400/25 shadow-[0_6px_20px_-6px_rgba(2,132,199,0.45),inset_0_1px_0_0_rgba(255,255,255,0.3)] hover:brightness-110",
   amber:
-    "bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 text-white border border-amber-200/35 shadow-[0_8px_24px_-6px_rgba(245,158,11,0.45),inset_0_1px_0_0_rgba(255,255,255,0.38)] hover:brightness-110",
+    "bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 text-white border border-amber-300/25 shadow-[0_6px_20px_-6px_rgba(217,119,6,0.4),inset_0_1px_0_0_rgba(255,255,255,0.3)] hover:brightness-110",
   danger:
-    "bg-gradient-to-r from-rose-500 via-red-600 to-rose-600 text-white border border-rose-300/30 shadow-[0_8px_24px_-6px_rgba(239,68,68,0.45),inset_0_1px_0_0_rgba(255,255,255,0.35)] hover:brightness-110",
+    "bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 text-white border border-rose-400/25 shadow-[0_6px_20px_-6px_rgba(225,29,72,0.45),inset_0_1px_0_0_rgba(255,255,255,0.3)] hover:brightness-110",
   secondary:
-    "bg-white/90 dark:bg-slate-900/85 text-slate-800 dark:text-slate-100 border border-slate-200/90 dark:border-white/12 shadow-[0_2px_10px_-3px_rgba(15,23,42,0.12),inset_0_1px_0_0_rgba(255,255,255,0.08)] hover:border-cyan-500/40 dark:hover:border-cyan-400/40 hover:bg-slate-50 dark:hover:bg-slate-800/90 backdrop-blur-md",
+    "bg-white/90 dark:bg-slate-900/85 text-slate-800 dark:text-slate-100 border border-slate-200/90 dark:border-white/12 shadow-[0_2px_10px_-3px_rgba(15,23,42,0.12),inset_0_1px_0_0_rgba(255,255,255,0.08)] hover:border-blue-500/45 dark:hover:border-blue-400/45 hover:bg-slate-50 dark:hover:bg-slate-800/90 backdrop-blur-md",
   ghost:
     "bg-transparent text-slate-600 dark:text-slate-300 border border-transparent hover:bg-slate-200/60 dark:hover:bg-white/8 hover:text-slate-900 dark:hover:text-white",
 };
@@ -165,7 +165,7 @@ export function HoverBorderGradientButton({
     >
       <span
         aria-hidden="true"
-        className="absolute inset-[-150%] animate-[spin_4s_linear_infinite] bg-[conic-gradient(from_90deg_at_50%_50%,#0ea5e9_0%,#6366f1_35%,#10b981_70%,#0ea5e9_100%)] opacity-55 group-hover:opacity-100 transition-opacity"
+        className="absolute inset-[-150%] animate-[spin_5s_linear_infinite] bg-[conic-gradient(from_90deg_at_50%_50%,#2563eb_0%,#1d4ed8_35%,#38bdf8_70%,#2563eb_100%)] opacity-45 group-hover:opacity-90 transition-opacity"
       />
       <span
         className={cn(

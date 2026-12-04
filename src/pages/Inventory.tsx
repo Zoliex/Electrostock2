@@ -17,7 +17,6 @@ import {
   ChevronDown,
   Minus,
   Trash2,
-  Sparkles,
   Cpu,
   MapPin,
 } from "lucide-react";
@@ -31,7 +30,6 @@ import {
 } from "../lib/directus";
 import { readItems, aggregate, updateItem, deleteItem } from "@directus/sdk";
 import { BarcodeScanner } from "../components/BarcodeScanner";
-import { BatchAutoPricingModal } from "../components/BatchAutoPricingModal";
 import { CardSpotlight } from "../components/ui/card-spotlight";
 import { PlaceholdersAndVanishInput } from "../components/ui/placeholders-and-vanish-input";
 import {
@@ -55,7 +53,6 @@ export function Inventory() {
   const [types, setTypes] = useState<ComponentType[]>([]);
   const [locations, setLocations] = useState<Box[]>([]);
   const [packages, setPackages] = useState<ComponentPackage[]>([]);
-  const [isPricingModalOpen, setIsPricingModalOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -489,17 +486,8 @@ export function Inventory() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <GradientPillButton
-            variant="emerald"
-            size="md"
-            onClick={() => setIsPricingModalOpen(true)}
-          >
-            <Sparkles className="w-4 h-4" />
-            <span>Auto-Price Stock</span>
-          </GradientPillButton>
-
           <HoverBorderGradientButton onClick={handleExport}>
-            <Download className="w-4 h-4 text-cyan-500" />
+            <Download className="w-4 h-4 text-blue-500" />
             <span>Export</span>
           </HoverBorderGradientButton>
 
@@ -944,7 +932,7 @@ export function Inventory() {
             )}
           </CardSpotlight>
         ) : (
-          components.map((comp) => {
+          components.map((comp, idx) => {
             const status = getStatus(comp.quantity_available);
             const categoryName = (comp.type as ComponentType)?.name || "Uncategorized";
             const subcategoryName = (comp.type as ComponentType)?.subcategory || "";
@@ -953,13 +941,24 @@ export function Inventory() {
             const isSelected = selectedItems.includes(comp.id);
 
             return (
-              <CardSpotlight
+              <motion.div
                 key={comp.id}
+                initial={{ opacity: 0, y: 18, scale: 0.97 }}
+                whileInView={{ opacity: 1, y: 0, scale: 1 }}
+                viewport={{ once: true, amount: 0.1 }}
+                transition={{
+                  duration: 0.32,
+                  delay: Math.min((idx % 8) * 0.035, 0.22),
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className="h-full"
+              >
+              <CardSpotlight
                 radius={220}
                 className={cn(
-                  "group relative flex flex-col transition-all",
+                  "group relative flex flex-col h-full transition-all",
                   isSelected &&
-                    "border-cyan-400 dark:border-cyan-400 ring-2 ring-cyan-400/25"
+                    "border-blue-400 dark:border-blue-400 ring-2 ring-blue-400/25"
                 )}
               >
                 {/* Selection Checkbox */}
@@ -979,15 +978,22 @@ export function Inventory() {
                 </div>
 
                 <Link to={`/inventory/${comp.id}`} className="flex flex-col h-full">
-                  {/* Image Header */}
-                  <div className="aspect-[4/3] w-full bg-slate-100/90 dark:bg-[#070b15] relative overflow-hidden border-b border-slate-200/70 dark:border-white/[0.06]">
+                  {/* Image Header — full-bleed cover image, no grey frame */}
+                  <div
+                    className={cn(
+                      "aspect-[4/3] w-full relative overflow-hidden border-b border-slate-200/70 dark:border-white/[0.06]",
+                      comp.main_image
+                        ? "bg-white"
+                        : "bg-slate-100/90 dark:bg-[#070b15]"
+                    )}
+                  >
                     {comp.main_image ? (
                       <img
                         src={getFileUrl(comp.main_image)}
                         alt={comp.name}
                         loading="lazy"
                         referrerPolicy="no-referrer"
-                        className="h-full w-full object-contain p-2 group-hover:scale-105 transition-transform duration-500"
+                        className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-500"
                       />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center text-slate-300 dark:text-slate-700">
@@ -1000,7 +1006,7 @@ export function Inventory() {
                         tone={status.tone}
                         dot
                         pulseDot={status.pulse}
-                        className="backdrop-blur-md bg-white/85 dark:bg-slate-950/75"
+                        className="!bg-none !bg-slate-950/90 !text-white !border-white/20 shadow-md backdrop-blur-md"
                       >
                         {status.label}
                       </TechBadge>
@@ -1008,7 +1014,7 @@ export function Inventory() {
 
                     {pkgName && (
                       <div className="absolute bottom-2 left-2.5 z-10">
-                        <span className="rounded-md border border-slate-300/70 dark:border-white/15 bg-white/90 dark:bg-slate-950/80 px-1.5 py-0.5 text-[10px] font-mono font-bold text-slate-700 dark:text-slate-200 backdrop-blur-md">
+                        <span className="rounded-md border border-white/20 bg-slate-950/88 px-2 py-0.5 text-[10px] font-mono font-bold text-white shadow-sm backdrop-blur-md">
                           {pkgName}
                         </span>
                       </div>
@@ -1116,6 +1122,7 @@ export function Inventory() {
                   </div>
                 </Link>
               </CardSpotlight>
+              </motion.div>
             );
           })
         )}
@@ -1291,14 +1298,6 @@ export function Inventory() {
           </motion.div>
         )}
       </AnimatePresence>
-
-      {/* Batch Auto Pricing Modal */}
-      <BatchAutoPricingModal
-        isOpen={isPricingModalOpen}
-        onClose={() => setIsPricingModalOpen(false)}
-        onSuccess={fetchComponents}
-        initialComponents={components}
-      />
     </motion.main>
   );
 }

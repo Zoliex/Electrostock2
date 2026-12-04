@@ -11,8 +11,13 @@ import {
   Moon,
   Sun,
   Palette,
+  Coins,
+  Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
+import { directus, Component } from "../lib/directus";
+import { readItems } from "@directus/sdk";
+import { BatchAutoPricingModal } from "../components/BatchAutoPricingModal";
 import { CardSpotlight } from "../components/ui/card-spotlight";
 import { GradientPillButton } from "../components/ui/gradient-pill-button";
 import { Input, Select } from "../components/ui/input";
@@ -34,6 +39,29 @@ export function Settings() {
   const [colorMode, setColorMode] = useState<"dark" | "light">(() =>
     document.documentElement.classList.contains("dark") ? "dark" : "light"
   );
+  const [isPricingModalOpen, setIsPricingModalOpen] = useState(false);
+  const [pricingComponents, setPricingComponents] = useState<Component[]>([]);
+  const [isLoadingPricingData, setIsLoadingPricingData] = useState(false);
+
+  const handleOpenAutoPricing = async () => {
+    try {
+      setIsLoadingPricingData(true);
+      const data = await directus.request(
+        readItems("components", {
+          fields: ["*", "type.*", "package.*", "location.*"] as any,
+          limit: -1,
+          sort: ["-id"],
+        })
+      );
+      setPricingComponents(data as unknown as Component[]);
+      setIsPricingModalOpen(true);
+    } catch (err) {
+      console.error("Failed to fetch components for auto-pricing:", err);
+      toast.error("Failed to load components for auto-pricing");
+    } finally {
+      setIsLoadingPricingData(false);
+    }
+  };
 
   useEffect(() => {
     fetch("/api/settings")
@@ -297,6 +325,47 @@ export function Settings() {
           </div>
         </CardSpotlight>
 
+        {/* Stock Valuation & Auto-Pricing Tool */}
+        <CardSpotlight className="p-0">
+          <div className="px-6 py-4 border-b border-slate-200/80 dark:border-white/10 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="size-9 rounded-xl bg-blue-500/15 border border-blue-400/25 flex items-center justify-center text-blue-500 dark:text-blue-300">
+                <Coins className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                  Stock Valuation & Auto-Pricing
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Batch-estimate unit prices for components missing pricing data using LCSC and Gemini AI.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-xl">
+              Scans your inventory for unpriced SKUs, queries distributor pricing tiers, and updates Directus in bulk.
+            </p>
+            <GradientPillButton
+              variant="secondary"
+              size="md"
+              onClick={handleOpenAutoPricing}
+              disabled={isLoadingPricingData}
+              className="shrink-0"
+            >
+              {isLoadingPricingData ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Sparkles className="w-4 h-4 text-blue-500" />
+              )}
+              <span>
+                {isLoadingPricingData ? "Loading SKUs..." : "Launch Auto-Price Stock"}
+              </span>
+            </GradientPillButton>
+          </div>
+        </CardSpotlight>
+
         {/* Save Bar */}
         <div className="flex justify-end pt-2">
           <GradientPillButton
@@ -314,6 +383,12 @@ export function Settings() {
           </GradientPillButton>
         </div>
       </div>
+
+      <BatchAutoPricingModal
+        isOpen={isPricingModalOpen}
+        onClose={() => setIsPricingModalOpen(false)}
+        initialComponents={pricingComponents}
+      />
     </motion.main>
   );
 }
