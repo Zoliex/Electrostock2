@@ -1,0 +1,558 @@
+import fs from "fs";
+import path from "path";
+import { getOllamaStatus, extractComponentValueWithOllama } from "../src/lib/ollama.ts";
+import { normalizeElectronicUnit } from "../src/lib/units.ts";
+
+const DIRECTUS_TOKEN = "MprhfY1x9EXUx-JIcxMnUzF6jY3lyC-Y";
+const DEFAULT_OLLAMA_URL = process.env.OLLAMA_URL || "http://127.0.0.1:11434";
+const DEFAULT_OLLAMA_MODEL = process.env.OLLAMA_MODEL || "qwen2.5:1.5b";
+const STATE_FILE = path.join(process.cwd(), "ai-agent-state.json");
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+export type ProposalType = "value_unit" | "category_merge";
+export type ProposalStatus = "pending" | "approved" | "dismissed";
+
+export interface AgentProposal {
+  id: string;
+  type: ProposalType;
+  status: ProposalStatus;
+  createdAt: string;
+  resolvedAt?: string;
+  confidence: number;
+  reason: string;
+  // For value_unit proposals:
+  componentId?: number;
+  componentName?: string;
+  proposedValue?: string | null;
+  proposedUnit?: string | null;
+  // For category_merge proposals:
+  sourceCategoryId?: number;
+  sourceCategoryName?: string;
+  sourceSubcategory?: string;
+  targetCategoryId?: number;
+  targetCategoryName?: string;
+  targetSubcategory?: string;
+  affectedCount?: number;
+}
+
+export interface AgentDebugLog {
+  id: string;
+  timestamp: string;
+  task: string;
+  model: string;
+  durationMs: number;
+  prompt: string;
+  rawResponse: string;
+  error?: string;
+}
+
+interface PersistedAgentState {
+  autoLoopEnabled: boolean;
+  lastWeeklyAuditAt: string | null;
+  proposals: AgentProposal[];
+  debugLogs: AgentDebugLog[];
+}
+
+class LocalAiAgent {
+  private state: PersistedAgentState;
+  private localPort = 3000;
+  private isBusy = false;
+  private currentTask: string | null = null;
+  private loopTimer: NodeJS.Timeout | null = null;
+
+  constructor() {
+    this.state = this.loadState();
+  }
+
+  private loadState(): PersistedAgentState {
+    try {
+      if (fs.existsSync(STATE_FILE)) {
+        const raw = JSON.parse(fs.readFileSync(STATE_FILE, "utf-8"));
+        return {
+          autoLoopEnabled: raw.autoLoopEnabled !== false,
+          lastWeeklyAuditAt: raw.lastWeeklyAuditAt || null,
+          proposals: Array.isArray(raw.proposals) ? raw.proposals : [],
+          debugLogs: Array.isArray(raw.debugLogs) ? raw.debugLogs.slice(0, 40) : [],
+        };
+      }
+    } catch (err) {
+      console.warn("[AI Agent] Failed to load state file, starting fresh:", err);
+    }
+    return {
+      autoLoopEnabled: true,
+      lastWeeklyAuditAt: null,
+      proposals: [],
+      debugLogs: [],
+    };
+  }
+
+  private saveState() {
+    try {
+      fs.writeFileSync(STATE_FILE, JSON.stringify(this.state, null, 2), "utf-8");
+    } catch (err) {
+      console.warn("[AI Agent] Failed to persist state:", err);
+    }
+  }
+
+  private pushDebugLog(log: AgentDebugLog) {
+    this.state.debugLogs = [log, ...this.state.debugLogs].slice(0, 40);
+    this.saveState();
+  }
+
+  private async directusFetch(relPath: string, init?: RequestInit) {
+    const url = `http://127.0.0.1:${this.localPort}/directus${relPath}`;
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${DIRECTUS_TOKEN}`,
+      "Content-Type": "application/json",
+      ...(init?.headers as Record<string, string> | undefined),
+    };
+    const res = await fetch(url, { ...init, headers });
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(`Directus ${res.status}: ${txt}`);
+    }
+    if (res.status === 204) return null;
+    return res.json();
+  }
+
+  start(port: number) {
+    this.localPort = port;
+    if (this.loopTimer) clearInterval(this.loopTimer);
+
+    // Gentle startup delay (15s), then 1 lightweight task every 75s
+    setTimeout(() => {
+      this.runTick().catch((e) => console.warn("[AI Agent] Initial tick error:", e));
+    }, 15000);
+
+    this.loopTimer = setInterval(() => {
+      this.runTick().catch((e) => console.warn("[AI Agent] Tick error:", e));
+    }, 75000);
+
+    console.log("[AI Agent] Background Ollama agent scheduled (every 75s, 15s initial delay)");
+  }
+
+  async getPublicState() {
+    const ollama = await getOllamaStatus();
+    const pendingCount = this.state.proposals.filter((p) => p.status === "pending").length;
+    const approvedCount = this.state.proposals.filter((p) => p.status === "approved").length;
+    const dismissedCount = this.state.proposals.filter((p) => p.status === "dismissed").length;
+
+    return {
+      ollama,
+      autoLoopEnabled: this.state.autoLoopEnabled,
+      isBusy: this.isBusy,
+      currentTask: this.currentTask,
+      lastWeeklyAuditAt: this.state.lastWeeklyAuditAt,
+      stats: {
+        pending: pendingCount,
+        approved: approvedCount,
+        dismissed: dismissedCount,
+        total: this.state.proposals.length,
+      },
+      proposals: this.state.proposals,
+      debugLogs: this.state.debugLogs,
+    };
+  }
+
+  setAutoLoop(enabled: boolean) {
+    this.state.autoLoopEnabled = enabled;
+    this.saveState();
+    return this.state.autoLoopEnabled;
+  }
+
+  async runTick() {
+    if (!this.state.autoLoopEnabled || this.isBusy) return;
+    const ollama = await getOllamaStatus();
+    if (!ollama.available) return;
+
+    // 1. Check if weekly category merge audit is due
+    const lastAuditMs = this.state.lastWeeklyAuditAt
+      ? new Date(this.state.lastWeeklyAuditAt).getTime()
+      : 0;
+    if (!lastAuditMs || Date.now() - lastAuditMs > SEVEN_DAYS_MS) {
+      await this.runCategoryMergeAudit(ollama.model);
+      return;
+    }
+
+    // 2. Otherwise analyze 1 unvalued component
+    await this.analyzeNextUnvaluedComponent(ollama.model);
+  }
+
+  async analyzeNextUnvaluedComponent(model: string) {
+    if (this.isBusy) return;
+    this.isBusy = true;
+    this.currentTask = "Scanning for components missing value/unit...";
+
+    try {
+      const resp = await this.directusFetch(
+        "/items/components?fields=id,name,description,value,unit,type.name,package.name&limit=-1"
+      );
+      const components: any[] = resp?.data || [];
+
+      const handledCompIds = new Set(
+        this.state.proposals
+          .filter((p) => p.type === "value_unit" && p.componentId)
+          .map((p) => p.componentId!)
+      );
+
+      const candidate = components.find(
+        (c) =>
+          (!c.value || String(c.value).trim() === "") &&
+          !handledCompIds.has(Number(c.id))
+      );
+
+      if (!candidate) {
+        this.currentTask = null;
+        return;
+      }
+
+      this.currentTask = `Analyzing #${candidate.id} (${candidate.name}) with ${model}`;
+      const started = Date.now();
+      const promptSummary = `Title: ${candidate.name}\nCategory: ${candidate.type?.name || ""}\nPackage: ${candidate.package?.name || ""}\nDescription: ${String(candidate.description || "").slice(0, 300)}`;
+
+      try {
+        const result = await extractComponentValueWithOllama(
+          {
+            name: candidate.name,
+            description: candidate.description,
+            category: candidate.type?.name || "",
+            packageName: candidate.package?.name || "",
+          },
+          model
+        );
+
+        this.pushDebugLog({
+          id: `dbg-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          task: `Value extraction #${candidate.id} (${candidate.name})`,
+          model: result.model,
+          durationMs: Date.now() - started,
+          prompt: promptSummary,
+          rawResponse: JSON.stringify(result),
+        });
+
+        // Only add pending proposal if Qwen actually found a value, or mark dismissed if none needed
+        if (result.value) {
+          this.state.proposals.unshift({
+            id: `val-${candidate.id}-${Date.now()}`,
+            type: "value_unit",
+            status: "pending",
+            createdAt: new Date().toISOString(),
+            confidence: result.confidence,
+            reason: result.reason,
+            componentId: Number(candidate.id),
+            componentName: candidate.name,
+            proposedValue: result.value,
+            proposedUnit: result.unit,
+          });
+        } else {
+          // Record as auto-dismissed (no scalar value needed) so we don't re-scan endlessly
+          this.state.proposals.unshift({
+            id: `val-${candidate.id}-${Date.now()}`,
+            type: "value_unit",
+            status: "dismissed",
+            createdAt: new Date().toISOString(),
+            resolvedAt: new Date().toISOString(),
+            confidence: result.confidence,
+            reason: result.reason || "No scalar value needed",
+            componentId: Number(candidate.id),
+            componentName: candidate.name,
+            proposedValue: null,
+            proposedUnit: null,
+          });
+        }
+        this.saveState();
+      } catch (err: any) {
+        this.pushDebugLog({
+          id: `dbg-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          task: `Value extraction #${candidate.id} (${candidate.name})`,
+          model,
+          durationMs: Date.now() - started,
+          prompt: promptSummary,
+          rawResponse: "",
+          error: err.message,
+        });
+      }
+    } finally {
+      this.isBusy = false;
+      this.currentTask = null;
+    }
+  }
+
+  private stringSimilarity(a: string, b: string): number {
+    const na = a.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const nb = b.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (!na || !nb) return 0;
+    if (na === nb) return 1;
+    if (na.replace(/s$/, "") === nb.replace(/s$/, "")) return 0.95;
+    if (na.includes(nb) || nb.includes(na)) return 0.78;
+
+    const setA = new Set(a.toLowerCase().split(/\s+/).filter(Boolean));
+    const setB = new Set(b.toLowerCase().split(/\s+/).filter(Boolean));
+    let inter = 0;
+    setA.forEach((w) => {
+      if (setB.has(w) || setB.has(w.replace(/s$/, ""))) inter++;
+    });
+    const union = new Set([...setA, ...setB]).size;
+    return union > 0 ? inter / union : 0;
+  }
+
+  async runCategoryMergeAudit(forcedModel?: string) {
+    if (this.isBusy) return;
+    const ollama = await getOllamaStatus();
+    if (!ollama.available) throw new Error("Ollama unavailable");
+    const model = forcedModel || ollama.model || DEFAULT_OLLAMA_MODEL;
+
+    this.isBusy = true;
+    this.currentTask = "Running weekly category similarity audit with Qwen...";
+
+    try {
+      const [typesResp, compsResp] = await Promise.all([
+        this.directusFetch("/items/components_types?limit=-1"),
+        this.directusFetch("/items/components?fields=id,type&limit=-1"),
+      ]);
+
+      const types: any[] = typesResp?.data || [];
+      const comps: any[] = compsResp?.data || [];
+
+      const countByType = new Map<number, number>();
+      comps.forEach((c) => {
+        const tid = typeof c.type === "object" && c.type ? c.type.id : c.type;
+        if (tid) countByType.set(Number(tid), (countByType.get(Number(tid)) || 0) + 1);
+      });
+
+      // Pre-filter similar category pairs in TS so 1.5B model only evaluates plausible candidates
+      const candidatePairs: { a: any; b: any; score: number }[] = [];
+      for (let i = 0; i < types.length; i++) {
+        for (let j = i + 1; j < types.length; j++) {
+          const a = types[i];
+          const b = types[j];
+          const labelA = `${a.name} ${a.subcategory || ""}`.trim();
+          const labelB = `${b.name} ${b.subcategory || ""}`.trim();
+          const score = this.stringSimilarity(labelA, labelB);
+          if (score >= 0.48) {
+            candidatePairs.push({ a, b, score });
+          }
+        }
+      }
+
+      candidatePairs.sort((x, y) => y.score - x.score);
+      const topPairs = candidatePairs.slice(0, 8);
+
+      const existingMergeKeys = new Set(
+        this.state.proposals
+          .filter((p) => p.type === "category_merge")
+          .map((p) =>
+            [p.sourceCategoryId, p.targetCategoryId].sort().join("-")
+          )
+      );
+
+      for (const pair of topPairs) {
+        const pairKey = [pair.a.id, pair.b.id].sort().join("-");
+        if (existingMergeKeys.has(pairKey)) continue;
+
+        const countA = countByType.get(Number(pair.a.id)) || 0;
+        const countB = countByType.get(Number(pair.b.id)) || 0;
+
+        // Keep the larger category as target by default
+        const [source, target, srcCount] =
+          countA >= countB ? [pair.b, pair.a, countB] : [pair.a, pair.b, countA];
+
+        const prompt = `Compare these two electronics inventory categories:
+Category A: "${source.name}"${source.subcategory ? ` (subcategory: "${source.subcategory}")` : ""} [${srcCount} items]
+Category B: "${target.name}"${target.subcategory ? ` (subcategory: "${target.subcategory}")` : ""} [${countA >= countB ? countA : countB} items]
+
+Are they duplicates or near-identical categories that should be merged?
+Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason": string (<=15 words)}`;
+
+        const started = Date.now();
+        try {
+          const res = await fetch(`${DEFAULT_OLLAMA_URL}/api/chat`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model,
+              stream: false,
+              format: "json",
+              keep_alive: "10m",
+              options: { temperature: 0.1, num_predict: 120 },
+              messages: [{ role: "user", content: prompt }],
+            }),
+          });
+          const data = await res.json();
+          const raw = String(data?.message?.content || "{}");
+          const parsed = JSON.parse(raw);
+
+          this.pushDebugLog({
+            id: `dbg-${Date.now()}`,
+            timestamp: new Date().toISOString(),
+            task: `Category merge check: "${source.name}" vs "${target.name}"`,
+            model,
+            durationMs: Date.now() - started,
+            prompt,
+            rawResponse: raw,
+          });
+
+          if (parsed.shouldMerge) {
+            this.state.proposals.unshift({
+              id: `merge-${source.id}-${target.id}-${Date.now()}`,
+              type: "category_merge",
+              status: "pending",
+              createdAt: new Date().toISOString(),
+              confidence: Math.max(0, Math.min(100, Math.round(Number(parsed.confidence) || 75))),
+              reason: String(parsed.reason || "Similar category names"),
+              sourceCategoryId: Number(source.id),
+              sourceCategoryName: source.name,
+              sourceSubcategory: source.subcategory || "",
+              targetCategoryId: Number(target.id),
+              targetCategoryName: target.name,
+              targetSubcategory: target.subcategory || "",
+              affectedCount: srcCount,
+            });
+          }
+        } catch (err: any) {
+          this.pushDebugLog({
+            id: `dbg-${Date.now()}`,
+            timestamp: new Date().toISOString(),
+            task: `Category merge check: "${source.name}" vs "${target.name}"`,
+            model,
+            durationMs: Date.now() - started,
+            prompt,
+            rawResponse: "",
+            error: err.message,
+          });
+        }
+      }
+
+      this.state.lastWeeklyAuditAt = new Date().toISOString();
+      this.saveState();
+    } finally {
+      this.isBusy = false;
+      this.currentTask = null;
+    }
+  }
+
+  async approveProposal(id: string, overrideValue?: string, overrideUnit?: string) {
+    const proposal = this.state.proposals.find((p) => p.id === id);
+    if (!proposal) throw new Error("Proposal not found");
+
+    if (proposal.type === "value_unit" && proposal.componentId) {
+      const finalVal =
+        overrideValue !== undefined ? overrideValue.trim() || null : proposal.proposedValue || null;
+      const finalUnit = finalVal
+        ? normalizeElectronicUnit(overrideUnit !== undefined ? overrideUnit : proposal.proposedUnit)
+        : null;
+
+      await this.directusFetch(`/items/components/${proposal.componentId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          value: finalVal,
+          unit: finalUnit,
+        }),
+      });
+      proposal.proposedValue = finalVal;
+      proposal.proposedUnit = finalUnit;
+    } else if (
+      proposal.type === "category_merge" &&
+      proposal.sourceCategoryId &&
+      proposal.targetCategoryId
+    ) {
+      // Re-assign all components in sourceCategoryId -> targetCategoryId
+      const compsResp = await this.directusFetch(
+        `/items/components?filter[type][_eq]=${proposal.sourceCategoryId}&fields=id&limit=-1`
+      );
+      const affected: any[] = compsResp?.data || [];
+      for (const comp of affected) {
+        await this.directusFetch(`/items/components/${comp.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ type: proposal.targetCategoryId }),
+        });
+      }
+      // Delete source category
+      await this.directusFetch(`/items/components_types/${proposal.sourceCategoryId}`, {
+        method: "DELETE",
+      });
+    }
+
+    proposal.status = "approved";
+    proposal.resolvedAt = new Date().toISOString();
+    this.saveState();
+    return proposal;
+  }
+
+  dismissProposal(id: string) {
+    const proposal = this.state.proposals.find((p) => p.id === id);
+    if (!proposal) throw new Error("Proposal not found");
+    proposal.status = "dismissed";
+    proposal.resolvedAt = new Date().toISOString();
+    this.saveState();
+    return proposal;
+  }
+
+  async chatWithQwen(
+    messages: { role: "user" | "assistant"; content: string }[],
+    includeInventoryContext: boolean
+  ) {
+    const ollama = await getOllamaStatus();
+    if (!ollama.available) throw new Error("Local Ollama is offline");
+    const model = ollama.model || DEFAULT_OLLAMA_MODEL;
+
+    let systemPrompt =
+      "You are Qwen, a helpful electronics hardware & inventory assistant running locally on an ElectroStock Raspberry Pi 4. Answer concisely in the user's language (French or English).";
+
+    if (includeInventoryContext) {
+      try {
+        const [compsResp, typesResp] = await Promise.all([
+          this.directusFetch("/items/components?fields=id,name,quantity_available,value,unit&limit=40&sort=-id"),
+          this.directusFetch("/items/components_types?fields=id,name,subcategory&limit=30"),
+        ]);
+        const comps: any[] = compsResp?.data || [];
+        const types: any[] = typesResp?.data || [];
+        const low = comps.filter((c) => (c.quantity_available || 0) <= 5).slice(0, 8);
+        systemPrompt += `\n\nLive Inventory Snapshot (recent 40 items shown):
+Categories: ${types.map((t) => t.name + (t.subcategory ? `/${t.subcategory}` : "")).join(", ")}
+Recent Parts: ${comps.slice(0, 20).map((c) => `${c.name}${c.value ? ` (${c.value}${c.unit || ""})` : ""} [qty:${c.quantity_available}]`).join("; ")}
+Low Stock: ${low.map((c) => `${c.name} (${c.quantity_available})`).join(", ") || "None"}`;
+      } catch {
+        // Ignore context fetch errors
+      }
+    }
+
+    const started = Date.now();
+    const res = await fetch(`${DEFAULT_OLLAMA_URL}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        stream: false,
+        keep_alive: "10m",
+        options: { temperature: 0.4, num_predict: 450 },
+        messages: [{ role: "system", content: systemPrompt }, ...messages],
+      }),
+    });
+
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(`Ollama error ${res.status}: ${txt}`);
+    }
+
+    const data = await res.json();
+    const reply = String(data?.message?.content || "");
+    const durationMs = Date.now() - started;
+
+    this.pushDebugLog({
+      id: `dbg-${Date.now()}`,
+      timestamp: new Date().toISOString(),
+      task: "Qwen Chat",
+      model,
+      durationMs,
+      prompt: messages[messages.length - 1]?.content || "",
+      rawResponse: reply,
+    });
+
+    return { reply, model, durationMs };
+  }
+}
+
+export const aiAgent = new LocalAiAgent();

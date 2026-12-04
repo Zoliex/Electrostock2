@@ -19,7 +19,6 @@ import {
   Trash2,
   Cpu,
   MapPin,
-  Bot,
 } from "lucide-react";
 import {
   directus,
@@ -31,7 +30,6 @@ import {
 } from "../lib/directus";
 import { readItems, aggregate, updateItem, deleteItem } from "@directus/sdk";
 import { BarcodeScanner } from "../components/BarcodeScanner";
-import { AgenticValueAnalyzerModal } from "../components/AgenticValueAnalyzerModal";
 import { ELECTRONIC_UNIT_GROUPS } from "../lib/units";
 import { CardSpotlight } from "../components/ui/card-spotlight";
 import { PlaceholdersAndVanishInput } from "../components/ui/placeholders-and-vanish-input";
@@ -51,6 +49,8 @@ const INVENTORY_SEARCH_PLACEHOLDERS = [
   "Filter resistors, capacitors, MOSFETs, LDOs...",
 ];
 
+const INVENTORY_FILTERS_STORAGE_KEY = "electrostock_inventory_filters_v1";
+
 export function Inventory() {
   const [components, setComponents] = useState<Component[]>([]);
   const [types, setTypes] = useState<ComponentType[]>([]);
@@ -60,18 +60,93 @@ export function Inventory() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
+  // Restore saved filters from localStorage if URL has no query params on initial mount
+  useEffect(() => {
+    if (window.location.search) return;
+    try {
+      const saved = localStorage.getItem(INVENTORY_FILTERS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        const restored = new URLSearchParams();
+        Object.entries(parsed).forEach(([k, v]) => {
+          if (typeof v === "string" && v.trim() !== "") restored.set(k, v);
+        });
+        if (Array.from(restored.keys()).length > 0) {
+          setSearchParams(restored, { replace: true });
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
   const searchQuery = searchParams.get("q") || "";
   const filterParam = searchParams.get("filter");
   const categoryParam = searchParams.get("category");
   const locationParam = searchParams.get("location");
   const packageParam = searchParams.get("package");
-  const valueParam = searchParams.get("val") || "";
-  const unitParam = searchParams.get("unit") || "";
+  const valueFilter = searchParams.get("val") || "";
+  const unitFilter = searchParams.get("unit") || "";
+  const sortBy = (searchParams.get("sort") as "name" | "quantity" | "date") || "date";
+  const sortOrder = (searchParams.get("dir") as "asc" | "desc") || "desc";
+  const itemsPerPage = Number(searchParams.get("limit")) || 20;
 
-  const [valueFilter, setValueFilter] = useState(valueParam);
-  const [unitFilter, setUnitFilter] = useState(unitParam);
-  const [allCatalogComponents, setAllCatalogComponents] = useState<Component[]>([]);
-  const [showValueAgentModal, setShowValueAgentModal] = useState(false);
+  const [isUnitDropdownOpen, setIsUnitDropdownOpen] = useState(false);
+  const unitDropdownRef = useRef<HTMLDivElement>(null);
+
+  const setValueFilter = (val: string) => {
+    setSearchParams((prev) => {
+      if (val) prev.set("val", val);
+      else prev.delete("val");
+      return prev;
+    });
+  };
+
+  const setUnitFilter = (unit: string) => {
+    setSearchParams((prev) => {
+      if (unit) prev.set("unit", unit);
+      else prev.delete("unit");
+      return prev;
+    });
+  };
+
+  const setSortBy = (nextSort: "name" | "quantity" | "date") => {
+    setSearchParams((prev) => {
+      if (nextSort === "date") prev.delete("sort");
+      else prev.set("sort", nextSort);
+      return prev;
+    });
+  };
+
+  const setSortOrder = (updater: (prev: "asc" | "desc") => "asc" | "desc") => {
+    const next = updater(sortOrder);
+    setSearchParams((prev) => {
+      if (next === "desc") prev.delete("dir");
+      else prev.set("dir", next);
+      return prev;
+    });
+  };
+
+  const setItemsPerPage = (limit: number) => {
+    setSearchParams((prev) => {
+      if (limit === 20) prev.delete("limit");
+      else prev.set("limit", String(limit));
+      return prev;
+    });
+  };
+
+  // Persist active URL filters into localStorage
+  useEffect(() => {
+    try {
+      const obj: Record<string, string> = {};
+      searchParams.forEach((v, k) => {
+        if (v) obj[k] = v;
+      });
+      localStorage.setItem(INVENTORY_FILTERS_STORAGE_KEY, JSON.stringify(obj));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [searchParams]);
 
   const [selectedCategories, setSelectedCategories] = useState<number[]>(
     categoryParam ? categoryParam.split(",").map(Number).filter((n) => !isNaN(n)) : []
@@ -91,14 +166,11 @@ export function Inventory() {
   const [isPackageDropdownOpen, setIsPackageDropdownOpen] = useState(false);
   const packageDropdownRef = useRef<HTMLDivElement>(null);
 
-  const [sortBy, setSortBy] = useState<"name" | "quantity" | "date">("date");
-  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
   const [showFilters, setShowFilters] = useState(false);
   const [showScanner, setShowScanner] = useState(false);
 
   const [currentPage, setCurrentPage] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
-  const [itemsPerPage, setItemsPerPage] = useState(20);
   const [criticalThreshold, setCriticalThreshold] = useState(10);
 
   const [selectedItems, setSelectedItems] = useState<number[]>([]);
@@ -160,6 +232,12 @@ export function Inventory() {
       ) {
         setIsPackageDropdownOpen(false);
       }
+      if (
+        unitDropdownRef.current &&
+        !unitDropdownRef.current.contains(event.target as Node)
+      ) {
+        setIsUnitDropdownOpen(false);
+      }
     };
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
@@ -199,55 +277,70 @@ export function Inventory() {
     fetchOptions();
   }, []);
 
+  const buildActiveFilter = useCallback(() => {
+    const filter: any = { _and: [] };
+
+    if (searchQuery) {
+      filter._and.push({
+        _or: [
+          { name: { _icontains: searchQuery } },
+          { description: { _icontains: searchQuery } },
+          { barcode: { _icontains: searchQuery } },
+          { packet_reference: { _icontains: searchQuery } },
+          { value: { _icontains: searchQuery } },
+          { unit: { _icontains: searchQuery } },
+        ],
+      });
+    }
+
+    if (valueFilter.trim()) {
+      filter._and.push({ value: { _icontains: valueFilter.trim() } });
+    }
+
+    if (unitFilter === "__missing__") {
+      filter._and.push({
+        _or: [{ value: { _null: true } }, { value: { _eq: "" } }],
+      });
+    } else if (unitFilter) {
+      filter._and.push({ unit: { _eq: unitFilter } });
+    }
+
+    if (selectedCategories.length > 0) {
+      filter._and.push({ type: { _in: selectedCategories } });
+    }
+
+    if (selectedLocations.length > 0) {
+      filter._and.push({ location: { _in: selectedLocations } });
+    }
+
+    if (selectedPackages.length > 0) {
+      filter._and.push({ package: { _in: selectedPackages } });
+    }
+
+    if (filterParam === "low_stock") {
+      filter._and.push({ quantity_available: { _lte: criticalThreshold } });
+    } else if (filterParam === "out_of_stock") {
+      filter._and.push({ quantity_available: { _eq: 0 } });
+    } else if (filterParam === "in_stock") {
+      filter._and.push({ quantity_available: { _gt: criticalThreshold } });
+    }
+
+    return filter._and.length > 0 ? filter : undefined;
+  }, [
+    searchQuery,
+    valueFilter,
+    unitFilter,
+    selectedCategories,
+    selectedLocations,
+    selectedPackages,
+    filterParam,
+    criticalThreshold,
+  ]);
+
   const fetchComponents = useCallback(async () => {
     setIsLoading(true);
     try {
-      const filter: any = { _and: [] };
-
-      if (searchQuery) {
-        filter._and.push({
-          _or: [
-            { name: { _icontains: searchQuery } },
-            { description: { _icontains: searchQuery } },
-            { barcode: { _icontains: searchQuery } },
-            { packet_reference: { _icontains: searchQuery } },
-            { value: { _icontains: searchQuery } },
-            { unit: { _icontains: searchQuery } },
-          ],
-        });
-      }
-
-      if (valueFilter.trim()) {
-        filter._and.push({ value: { _icontains: valueFilter.trim() } });
-      }
-
-      if (unitFilter === "__missing__") {
-        filter._and.push({
-          _or: [{ value: { _null: true } }, { value: { _eq: "" } }],
-        });
-      } else if (unitFilter) {
-        filter._and.push({ unit: { _eq: unitFilter } });
-      }
-
-      if (selectedCategories.length > 0) {
-        filter._and.push({ type: { _in: selectedCategories } });
-      }
-
-      if (selectedLocations.length > 0) {
-        filter._and.push({ location: { _in: selectedLocations } });
-      }
-
-      if (selectedPackages.length > 0) {
-        filter._and.push({ package: { _in: selectedPackages } });
-      }
-
-      if (filterParam === "low_stock") {
-        filter._and.push({ quantity_available: { _lte: criticalThreshold } });
-      } else if (filterParam === "out_of_stock") {
-        filter._and.push({ quantity_available: { _eq: 0 } });
-      } else if (filterParam === "in_stock") {
-        filter._and.push({ quantity_available: { _gt: criticalThreshold } });
-      }
+      const activeFilter = buildActiveFilter();
 
       const queryParams: any = {
         fields: ["*", "type.*", "package.*", "location.*"] as any,
@@ -263,7 +356,7 @@ export function Inventory() {
             : sortOrder === "asc"
             ? "date_created"
             : "-date_created",
-        filter: filter._and.length > 0 ? filter : undefined,
+        filter: activeFilter,
         limit: itemsPerPage,
         page: currentPage,
       };
@@ -272,7 +365,7 @@ export function Inventory() {
         directus.request(readItems("components", queryParams)),
         directus.request(
           aggregate("components", {
-            query: { filter: filter._and.length > 0 ? filter : undefined },
+            query: { filter: activeFilter },
             aggregate: { count: "*" },
           })
         ),
@@ -345,67 +438,84 @@ export function Inventory() {
 
   const totalPages = Math.ceil(totalItems / itemsPerPage);
 
-  const handleExport = () => {
-    if (components.length === 0) return;
+  const handleExport = async () => {
+    try {
+      const exportFilter = buildActiveFilter();
+      const allMatching = (await directus.request(
+        readItems("components", {
+          fields: ["*", "type.*", "package.*", "location.*"] as any,
+          filter: exportFilter,
+          limit: -1,
+          sort: ["-id"],
+        })
+      )) as unknown as Component[];
 
-    const headers = ["ID", "Name", "Category", "Quantity", "Location", "Description"];
-    const csvContent = [
-      headers.join(","),
-      ...components.map((comp) => {
+      if (!allMatching || allMatching.length === 0) {
+        toast.info("No components to export");
+        return;
+      }
+
+      const headers = [
+        "ID",
+        "Name",
+        "Value",
+        "Unit",
+        "Category",
+        "Package",
+        "Quantity",
+        "Price (€)",
+        "Location",
+        "LCSC Ref",
+        "Barcode",
+        "Description",
+      ];
+      const csvRows = allMatching.map((comp) => {
         const categoryName =
           typeof comp.type === "object" && comp.type ? comp.type.name : "";
+        const pkgName =
+          typeof comp.package === "object" && comp.package ? comp.package.name : "";
         const locationName =
           typeof comp.location === "object" && comp.location ? comp.location.name : "";
 
         return [
           comp.id,
-          `"${comp.name.replace(/"/g, '""')}"`,
+          `"${(comp.name || "").replace(/"/g, '""')}"`,
+          `"${(comp.value || "").replace(/"/g, '""')}"`,
+          `"${(comp.unit || "").replace(/"/g, '""')}"`,
           `"${categoryName.replace(/"/g, '""')}"`,
-          comp.quantity_available,
+          `"${pkgName.replace(/"/g, '""')}"`,
+          comp.quantity_available ?? 0,
+          comp.price != null ? Number(comp.price) : "",
           `"${locationName.replace(/"/g, '""')}"`,
-          `"${(comp.description || "").replace(/"/g, '""')}"`,
+          `"${(comp.packet_reference || "").replace(/"/g, '""')}"`,
+          `"${(comp.barcode || "").replace(/"/g, '""')}"`,
+          `"${(comp.description || "").replace(/\r?\n/g, " ").replace(/"/g, '""')}"`,
         ].join(",");
-      }),
-    ].join("\n");
+      });
 
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const link = document.createElement("a");
-    const url = URL.createObjectURL(blob);
-    link.setAttribute("href", url);
-    link.setAttribute(
-      "download",
-      `inventory_export_${new Date().toISOString().split("T")[0]}.csv`
-    );
-    link.style.visibility = "hidden";
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+      const csvContent = "\uFEFF" + [headers.join(","), ...csvRows].join("\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `electrostock_export_${new Date().toISOString().split("T")[0]}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      toast.success(`Exported ${allMatching.length} component(s) to CSV`);
+    } catch (err) {
+      console.error("Export failed:", err);
+      toast.error("Failed to export CSV");
+    }
   };
 
   const clearFilters = () => {
     setSelectedCategories([]);
     setSelectedLocations([]);
     setSelectedPackages([]);
-    setValueFilter("");
-    setUnitFilter("");
+    localStorage.removeItem(INVENTORY_FILTERS_STORAGE_KEY);
     setSearchParams({});
-  };
-
-  const handleOpenValueAgent = async () => {
-    try {
-      const all = await directus.request(
-        readItems("components", {
-          fields: ["*", "type.*", "package.*", "location.*"] as any,
-          limit: -1,
-          sort: ["-id"],
-        })
-      );
-      setAllCatalogComponents(all as unknown as Component[]);
-      setShowValueAgentModal(true);
-    } catch {
-      setAllCatalogComponents(components);
-      setShowValueAgentModal(true);
-    }
   };
 
   const toggleCategory = (id: number) => {
@@ -549,10 +659,10 @@ export function Inventory() {
         </div>
       </div>
 
-      {/* Redesigned Search, Precision Filters & Controls Panel */}
-      <div className="space-y-3 mb-7">
-        <div className="rounded-2xl border border-slate-200/85 dark:border-white/10 bg-white/85 dark:bg-[#0c1222]/85 backdrop-blur-xl p-3.5 sm:p-4 shadow-[0_8px_30px_-12px_rgba(15,23,42,0.12)] dark:shadow-[0_12px_36px_-14px_rgba(0,0,0,0.65)] space-y-3.5">
-          {/* Row 1: Main Search + Value/Unit Quick Filter + Filters & AI Agent */}
+      {/* Redesigned Search, Precision Filters & Controls Panel (z-30 so dropdowns sit cleanly above grid cards) */}
+      <div className="relative z-30 space-y-3 mb-6">
+        <div className="rounded-2xl border border-slate-200/85 dark:border-white/12 bg-white/90 dark:bg-[#0c1222]/90 backdrop-blur-2xl p-3.5 sm:p-4 shadow-[0_12px_36px_-12px_rgba(15,23,42,0.16)] dark:shadow-[0_16px_42px_-14px_rgba(0,0,0,0.75)] space-y-3.5">
+          {/* Row 1: Main Search + Sleek Value/Unit Popover + Filters */}
           <div className="flex flex-col lg:flex-row gap-2.5 items-stretch lg:items-center">
             <PlaceholdersAndVanishInput
               placeholders={INVENTORY_SEARCH_PLACEHOLDERS}
@@ -577,8 +687,8 @@ export function Inventory() {
               }
             />
 
-            {/* Quick Value + Unit Pill */}
-            <div className="flex items-center h-11 rounded-full border border-slate-200/90 dark:border-white/12 bg-slate-50/90 dark:bg-[#080d1a] px-3 gap-1.5 shrink-0 focus-within:border-blue-500/60 transition-colors">
+            {/* Quick Value + Custom Glass Unit Popover */}
+            <div className="flex items-center h-11 rounded-full border border-slate-200/90 dark:border-white/12 bg-slate-50/90 dark:bg-[#080d1a] pl-3.5 pr-1.5 gap-1.5 shrink-0 focus-within:border-blue-500/60 transition-colors">
               <span className="text-[11px] font-semibold text-slate-400 select-none">
                 Val:
               </span>
@@ -590,65 +700,104 @@ export function Inventory() {
                 className="w-20 bg-transparent text-xs font-mono font-bold text-slate-900 dark:text-white placeholder:text-slate-400 outline-none"
               />
               <span className="h-4 w-px bg-slate-200 dark:bg-white/10" />
-              <select
-                value={unitFilter}
-                onChange={(e) => setUnitFilter(e.target.value)}
-                className="bg-transparent text-xs font-mono font-semibold text-slate-700 dark:text-blue-300 outline-none cursor-pointer max-w-[95px]"
-                title="Filter by Unit"
-              >
-                <option value="" className="bg-white dark:bg-slate-900">
-                  Any unit
-                </option>
-                <option value="__missing__" className="bg-white dark:bg-slate-900">
-                  No value
-                </option>
-                {ELECTRONIC_UNIT_GROUPS.map((grp) => (
-                  <optgroup
-                    key={grp.label}
-                    label={grp.label}
-                    className="bg-white dark:bg-slate-900"
-                  >
-                    {grp.units.map((u) => (
-                      <option
-                        key={u.value}
-                        value={u.value}
-                        className="bg-white dark:bg-slate-900"
-                      >
-                        {u.value}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
-            </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <GradientPillButton
-                variant={showFilters || activeFiltersCount > 0 ? "primary" : "secondary"}
-                size="md"
-                onClick={() => setShowFilters(!showFilters)}
-                className="flex-1 sm:flex-none"
-              >
-                <Filter className="w-4 h-4" />
-                <span>Filters</span>
-                {activeFiltersCount > 0 && (
-                  <span className="rounded-full bg-black/25 px-1.5 py-0.2 text-[10px] font-mono font-bold">
-                    {activeFiltersCount}
+              <div className="relative" ref={unitDropdownRef}>
+                <button
+                  type="button"
+                  onClick={() => setIsUnitDropdownOpen((v) => !v)}
+                  className="h-8 px-2.5 rounded-full hover:bg-slate-200/60 dark:hover:bg-white/[0.06] text-xs font-mono font-semibold text-slate-700 dark:text-blue-300 flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <span>
+                    {unitFilter === "__missing__"
+                      ? "No value"
+                      : unitFilter || "Any unit"}
                   </span>
-                )}
-              </GradientPillButton>
+                  <ChevronDown
+                    className={cn(
+                      "w-3.5 h-3.5 text-slate-400 transition-transform",
+                      isUnitDropdownOpen && "rotate-180"
+                    )}
+                  />
+                </button>
 
-              <GradientPillButton
-                variant="secondary"
-                size="md"
-                onClick={handleOpenValueAgent}
-                title="Analyze missing component values using local Ollama AI"
-                className="flex-1 sm:flex-none"
-              >
-                <Bot className="w-4 h-4 text-blue-500" />
-                <span>AI Values</span>
-              </GradientPillButton>
+                {isUnitDropdownOpen && (
+                  <div className="absolute right-0 top-full mt-2 w-56 rounded-2xl border border-slate-200/90 dark:border-white/15 bg-white/95 dark:bg-[#0c1222]/98 backdrop-blur-2xl shadow-2xl p-1.5 max-h-72 overflow-y-auto z-[70]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUnitFilter("");
+                        setIsUnitDropdownOpen(false);
+                      }}
+                      className={cn(
+                        "w-full text-left px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer",
+                        !unitFilter
+                          ? "bg-blue-600/20 text-blue-600 dark:text-blue-300"
+                          : "hover:bg-slate-100 dark:hover:bg-white/[0.05]"
+                      )}
+                    >
+                      Any unit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUnitFilter("__missing__");
+                        setIsUnitDropdownOpen(false);
+                      }}
+                      className={cn(
+                        "w-full text-left px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer mb-1",
+                        unitFilter === "__missing__"
+                          ? "bg-blue-600/20 text-blue-600 dark:text-blue-300"
+                          : "hover:bg-slate-100 dark:hover:bg-white/[0.05]"
+                      )}
+                    >
+                      Missing value only
+                    </button>
+                    {ELECTRONIC_UNIT_GROUPS.map((grp) => (
+                      <div key={grp.label} className="mt-1.5">
+                        <div className="px-2.5 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">
+                          {grp.label}
+                        </div>
+                        <div className="grid grid-cols-3 gap-1 px-1">
+                          {grp.units.map((u) => (
+                            <button
+                              key={u.value}
+                              type="button"
+                              onClick={() => {
+                                setUnitFilter(u.value);
+                                setIsUnitDropdownOpen(false);
+                              }}
+                              className={cn(
+                                "px-2 py-1.5 rounded-lg text-xs font-mono font-semibold text-center transition-colors cursor-pointer",
+                                unitFilter === u.value
+                                  ? "bg-gradient-to-r from-blue-600 to-indigo-800 text-white"
+                                  : "bg-slate-100/70 dark:bg-white/[0.04] text-slate-700 dark:text-slate-300 hover:bg-blue-500/15"
+                              )}
+                            >
+                              {u.value}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
+
+            <GradientPillButton
+              variant={showFilters || activeFiltersCount > 0 ? "primary" : "secondary"}
+              size="md"
+              onClick={() => setShowFilters(!showFilters)}
+              className="shrink-0"
+            >
+              <Filter className="w-4 h-4" />
+              <span>Filters</span>
+              {activeFiltersCount > 0 && (
+                <span className="rounded-full bg-black/25 px-1.5 py-0.2 text-[10px] font-mono font-bold">
+                  {activeFiltersCount}
+                </span>
+              )}
+            </GradientPillButton>
           </div>
 
         {/* Expanded Multi-Select Filters */}
@@ -1055,9 +1204,9 @@ export function Inventory() {
         </div>
       </div>
 
-      {/* Component Spotlight Grid */}
+      {/* Component Spotlight Grid (z-10 so Search & Filter popovers float cleanly above) */}
       <div
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-5"
+        className="relative z-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-5"
         id="inventory-grid"
       >
         {isLoading ? (
@@ -1466,13 +1615,6 @@ export function Inventory() {
           </motion.div>
         )}
       </AnimatePresence>
-
-      <AgenticValueAnalyzerModal
-        isOpen={showValueAgentModal}
-        onClose={() => setShowValueAgentModal(false)}
-        components={allCatalogComponents}
-        onUpdated={fetchComponents}
-      />
     </motion.main>
   );
 }

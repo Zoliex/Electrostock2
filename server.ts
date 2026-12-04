@@ -14,6 +14,7 @@ import { getLcscComponentDetails, searchCatalogComponents } from "./server/lcsc.
 import { setupScannerWebSocket, getLocalNetworkAddresses } from "./server/scannerWs.ts";
 import { estimateComponentPrice } from "./server/autoPrice.ts";
 import { getOllamaStatus, extractComponentValueWithOllama } from "./src/lib/ollama.ts";
+import { aiAgent } from "./server/aiAgent.ts";
 
 dotenv.config();
 
@@ -485,6 +486,63 @@ async function startServer() {
     }
   });
 
+  app.post("/api/ollama/chat", async (req, res) => {
+    const { messages, includeInventoryContext } = req.body || {};
+    if (!Array.isArray(messages) || messages.length === 0) {
+      return res.status(400).json({ error: "Messages array is required" });
+    }
+    try {
+      const result = await aiAgent.chatWithQwen(messages, Boolean(includeInventoryContext));
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || "Qwen chat failed" });
+    }
+  });
+
+  // Background Agentic AI Endpoints
+  app.get("/api/agent/state", async (_req, res) => {
+    try {
+      const state = await aiAgent.getPublicState();
+      res.json(state);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/agent/toggle", (req, res) => {
+    const { enabled } = req.body || {};
+    const next = aiAgent.setAutoLoop(Boolean(enabled));
+    res.json({ autoLoopEnabled: next });
+  });
+
+  app.post("/api/agent/run-audit", async (_req, res) => {
+    try {
+      await aiAgent.runCategoryMergeAudit();
+      res.json(await aiAgent.getPublicState());
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/agent/proposals/:id/approve", async (req, res) => {
+    try {
+      const { value, unit } = req.body || {};
+      const updated = await aiAgent.approveProposal(req.params.id, value, unit);
+      res.json({ proposal: updated });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/agent/proposals/:id/dismiss", (req, res) => {
+    try {
+      const updated = aiAgent.dismissProposal(req.params.id);
+      res.json({ proposal: updated });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // Batch Component Automatic Price Estimation
   app.post("/api/batch-auto-price", async (req, res) => {
     dotenv.config({ override: true });
@@ -579,6 +637,7 @@ async function startServer() {
   }
 
   httpServer.listen(Number(PORT), "0.0.0.0", () => {
+    aiAgent.start(Number(PORT));
     const netAddrs = getLocalNetworkAddresses();
     console.log(`\n========================================================`);
     console.log(`HTTP Server running on 0.0.0.0:${PORT} (accessible on all network interfaces)`);

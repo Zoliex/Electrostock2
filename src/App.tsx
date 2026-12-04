@@ -19,6 +19,7 @@ import { AddComponent } from "./pages/AddComponent";
 import { BatchBarcodes } from "./pages/BatchBarcodes";
 import { Boxes } from "./pages/Boxes";
 import { Settings } from "./pages/Settings";
+import { Tools } from "./pages/Tools";
 import { useEffect, useState } from "react";
 import { ServerCrash, RefreshCw } from "lucide-react";
 
@@ -159,6 +160,7 @@ function AppContent() {
               <Route path="/categories" element={<Categories />} />
               <Route path="/boxes" element={<Boxes />} />
               <Route path="/barcodes" element={<BatchBarcodes />} />
+              <Route path="/tools" element={<Tools />} />
               <Route path="/settings" element={<Settings />} />
             </Routes>
           </motion.div>

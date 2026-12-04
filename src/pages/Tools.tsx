@@ -1,0 +1,780 @@
+import React, { useState, useEffect, useRef } from "react";
+import {
+  Wrench,
+  Bot,
+  MessageSquare,
+  Barcode,
+  Coins,
+  Check,
+  X,
+  Loader2,
+  Terminal,
+  GitMerge,
+  Cpu,
+  Send,
+  RefreshCw,
+  Sparkles,
+  ChevronDown,
+  Power,
+} from "lucide-react";
+import { toast } from "sonner";
+import { directus, Component } from "../lib/directus";
+import { readItems } from "@directus/sdk";
+import { ELECTRONIC_UNIT_GROUPS } from "../lib/units";
+import { AnimatedPillTabs } from "../components/ui/tabs";
+import { CardSpotlight } from "../components/ui/card-spotlight";
+import { GradientPillButton } from "../components/ui/gradient-pill-button";
+import { TechBadge } from "../components/ui/tech-badge";
+import { BatchBarcodes } from "./BatchBarcodes";
+import { BatchAutoPricingModal } from "../components/BatchAutoPricingModal";
+import { cn } from "../lib/utils";
+
+type ToolsTab = "agent" | "chat" | "labels" | "pricing";
+
+interface AgentProposal {
+  id: string;
+  type: "value_unit" | "category_merge";
+  status: "pending" | "approved" | "dismissed";
+  createdAt: string;
+  confidence: number;
+  reason: string;
+  componentId?: number;
+  componentName?: string;
+  proposedValue?: string | null;
+  proposedUnit?: string | null;
+  sourceCategoryId?: number;
+  sourceCategoryName?: string;
+  sourceSubcategory?: string;
+  targetCategoryId?: number;
+  targetCategoryName?: string;
+  targetSubcategory?: string;
+  affectedCount?: number;
+}
+
+interface AgentDebugLog {
+  id: string;
+  timestamp: string;
+  task: string;
+  model: string;
+  durationMs: number;
+  prompt: string;
+  rawResponse: string;
+  error?: string;
+}
+
+interface AgentStateResponse {
+  ollama: { available: boolean; model: string; error?: string };
+  autoLoopEnabled: boolean;
+  isBusy: boolean;
+  currentTask: string | null;
+  lastWeeklyAuditAt: string | null;
+  stats: { pending: number; approved: number; dismissed: number; total: number };
+  proposals: AgentProposal[];
+  debugLogs: AgentDebugLog[];
+}
+
+export function Tools() {
+  const [activeTab, setActiveTab] = useState<ToolsTab>("agent");
+
+  // Agent State
+  const [agentState, setAgentState] = useState<AgentStateResponse | null>(null);
+  const [loadingAgent, setLoadingAgent] = useState(true);
+  const [proposalFilter, setProposalFilter] = useState<"pending" | "approved" | "all">("pending");
+  const [showDebugLogs, setShowDebugLogs] = useState(false);
+  const [isRunningAudit, setIsRunningAudit] = useState(false);
+  const [edits, setEdits] = useState<Record<string, { value: string; unit: string }>>({});
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+
+  // Qwen Chat State
+  const [chatMessages, setChatMessages] = useState<
+    { role: "user" | "assistant"; content: string; durationMs?: number }[]
+  >([]);
+  const [chatInput, setChatInput] = useState("");
+  const [includeContext, setIncludeContext] = useState(true);
+  const [isChatting, setIsChatting] = useState(false);
+  const chatEndRef = useRef<HTMLDivElement>(null);
+
+  // Auto-Price State
+  const [isPricingOpen, setIsPricingOpen] = useState(false);
+  const [pricingComponents, setPricingComponents] = useState<Component[]>([]);
+  const [loadingPricing, setLoadingPricing] = useState(false);
+
+  const fetchAgentState = async () => {
+    try {
+      const res = await fetch("/api/agent/state");
+      if (res.ok) {
+        const data = (await res.json()) as AgentStateResponse;
+        setAgentState(data);
+      }
+    } catch {
+      // Ignore transient poll errors
+    } finally {
+      setLoadingAgent(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab !== "agent") return;
+    fetchAgentState();
+    const timer = setInterval(fetchAgentState, 5000);
+    return () => clearInterval(timer);
+  }, [activeTab]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [chatMessages]);
+
+  const handleToggleAutoLoop = async () => {
+    if (!agentState) return;
+    try {
+      const res = await fetch("/api/agent/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: !agentState.autoLoopEnabled }),
+      });
+      if (res.ok) {
+        const d = await res.json();
+        setAgentState((prev) => (prev ? { ...prev, autoLoopEnabled: d.autoLoopEnabled } : prev));
+        toast.success(
+          d.autoLoopEnabled ? "Background AI agent enabled" : "Background AI agent paused"
+        );
+      }
+    } catch {
+      toast.error("Failed to toggle background agent");
+    }
+  };
+
+  const handleRunWeeklyAudit = async () => {
+    setIsRunningAudit(true);
+    try {
+      const res = await fetch("/api/agent/run-audit", { method: "POST" });
+      if (!res.ok) throw new Error("Audit failed");
+      const data = await res.json();
+      setAgentState(data);
+      toast.success("Category audit completed by Qwen");
+    } catch (err: any) {
+      toast.error(err.message || "Category audit failed");
+    } finally {
+      setIsRunningAudit(false);
+    }
+  };
+
+  const handleApprove = async (p: AgentProposal) => {
+    setResolvingId(p.id);
+    try {
+      const override = edits[p.id];
+      const res = await fetch(`/api/agent/proposals/${p.id}/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          p.type === "value_unit"
+            ? {
+                value: override ? override.value : p.proposedValue,
+                unit: override ? override.unit : p.proposedUnit,
+              }
+            : {}
+        ),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || "Approval failed");
+      }
+      toast.success(
+        p.type === "category_merge"
+          ? `Merged "${p.sourceCategoryName}" into "${p.targetCategoryName}"`
+          : `Saved value for ${p.componentName}`
+      );
+      await fetchAgentState();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to apply proposal");
+    } finally {
+      setResolvingId(null);
+    }
+  };
+
+  const handleDismiss = async (id: string) => {
+    setResolvingId(id);
+    try {
+      await fetch(`/api/agent/proposals/${id}/dismiss`, { method: "POST" });
+      await fetchAgentState();
+    } catch {
+      toast.error("Failed to dismiss proposal");
+    } finally {
+      setResolvingId(null);
+    }
+  };
+
+  const handleSendChat = async (promptText?: string) => {
+    const text = (promptText ?? chatInput).trim();
+    if (!text || isChatting) return;
+
+    const nextMessages = [...chatMessages, { role: "user" as const, content: text }];
+    setChatMessages(nextMessages);
+    if (!promptText) setChatInput("");
+    setIsChatting(true);
+
+    try {
+      const res = await fetch("/api/ollama/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messages: nextMessages.map((m) => ({ role: m.role, content: m.content })),
+          includeInventoryContext: includeContext,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Qwen chat error");
+      setChatMessages((prev) => [
+        ...prev,
+        { role: "assistant", content: data.reply, durationMs: data.durationMs },
+      ]);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to reach Qwen");
+    } finally {
+      setIsChatting(false);
+    }
+  };
+
+  const handleOpenPricing = async () => {
+    setLoadingPricing(true);
+    try {
+      const data = await directus.request(
+        readItems("components", {
+          fields: ["*", "type.*", "package.*", "location.*"] as any,
+          limit: -1,
+          sort: ["-id"],
+        })
+      );
+      setPricingComponents(data as unknown as Component[]);
+      setIsPricingOpen(true);
+    } catch {
+      toast.error("Failed to load components");
+    } finally {
+      setLoadingPricing(false);
+    }
+  };
+
+  const visibleProposals = (agentState?.proposals || []).filter((p) => {
+    if (proposalFilter === "all") return true;
+    return p.status === proposalFilter;
+  });
+
+  return (
+    <main className="flex-1 flex flex-col w-full">
+      {/* Top Tools Header & Navigation Tabs */}
+      <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 pt-6 pb-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="size-10 rounded-xl bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-500 dark:text-blue-300">
+              <Wrench className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+                Lab Tools & Local AI
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Autonomous Qwen agent monitoring, local chat, batch labels, and stock valuation.
+              </p>
+            </div>
+          </div>
+
+          <AnimatedPillTabs<ToolsTab>
+            layoutId="tools-hub-tabs"
+            value={activeTab}
+            onChange={setActiveTab}
+            options={[
+              {
+                value: "agent",
+                label: (
+                  <span className="flex items-center gap-1.5">
+                    <span>AI Agent</span>
+                    {agentState && agentState.stats.pending > 0 && (
+                      <span className="px-1.5 py-0.2 rounded-full bg-white/20 font-mono text-[10px]">
+                        {agentState.stats.pending}
+                      </span>
+                    )}
+                  </span>
+                ),
+                icon: <Bot className="w-3.5 h-3.5" />,
+              },
+              {
+                value: "chat",
+                label: "Chat Qwen",
+                icon: <MessageSquare className="w-3.5 h-3.5" />,
+              },
+              {
+                value: "labels",
+                label: "Batch Labels",
+                icon: <Barcode className="w-3.5 h-3.5" />,
+              },
+              {
+                value: "pricing",
+                label: "Auto-Price",
+                icon: <Coins className="w-3.5 h-3.5" />,
+              },
+            ]}
+          />
+        </div>
+      </div>
+
+      {/* TAB 1: AUTONOMOUS AI AGENT & VALIDATION INBOX */}
+      {activeTab === "agent" && (
+        <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 pb-10 space-y-6">
+          {/* Status & Controls Card */}
+          <CardSpotlight className="p-5 sm:p-6">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="text-sm font-bold text-slate-900 dark:text-white">
+                    Background Ollama Agent
+                  </span>
+                  {loadingAgent ? (
+                    <TechBadge tone="slate">Connecting...</TechBadge>
+                  ) : agentState?.ollama.available ? (
+                    <TechBadge tone="cyan" mono dot pulseDot={agentState.autoLoopEnabled}>
+                      {agentState.ollama.model} • {agentState.autoLoopEnabled ? "Auto-Running" : "Paused"}
+                    </TechBadge>
+                  ) : (
+                    <TechBadge tone="red" dot>
+                      Ollama Offline
+                    </TechBadge>
+                  )}
+                  {agentState?.isBusy && agentState.currentTask && (
+                    <TechBadge tone="indigo" mono>
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      {agentState.currentTask}
+                    </TechBadge>
+                  )}
+                </div>
+
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Runs automatically every 75s on Raspberry Pi 4 (extracts missing values & checks weekly for duplicate categories). Changes are only saved to Directus when you approve them below.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <GradientPillButton
+                  variant={agentState?.autoLoopEnabled ? "secondary" : "primary"}
+                  size="sm"
+                  onClick={handleToggleAutoLoop}
+                >
+                  <Power className="w-3.5 h-3.5" />
+                  <span>{agentState?.autoLoopEnabled ? "Pause Loop" : "Resume Loop"}</span>
+                </GradientPillButton>
+
+                <GradientPillButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={isRunningAudit || !agentState?.ollama.available}
+                  onClick={handleRunWeeklyAudit}
+                >
+                  {isRunningAudit ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  <span>Run Category Audit</span>
+                </GradientPillButton>
+
+                <GradientPillButton
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowDebugLogs((v) => !v)}
+                  className="border border-slate-200/80 dark:border-white/10"
+                >
+                  <Terminal className="w-3.5 h-3.5 text-blue-400" />
+                  <span>Qwen Debug ({agentState?.debugLogs.length || 0})</span>
+                  <ChevronDown
+                    className={cn(
+                      "w-3.5 h-3.5 transition-transform",
+                      showDebugLogs && "rotate-180"
+                    )}
+                  />
+                </GradientPillButton>
+              </div>
+            </div>
+          </CardSpotlight>
+
+          {/* Qwen Debug Inspector */}
+          {showDebugLogs && (
+            <CardSpotlight className="p-5 space-y-3 border-blue-500/30">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Terminal className="w-4 h-4 text-blue-400" />
+                  <span>Qwen Live Prompt & Response Inspector</span>
+                </h3>
+                <span className="text-[11px] font-mono text-slate-400">
+                  Last {agentState?.debugLogs.length || 0} calls
+                </span>
+              </div>
+
+              <div className="max-h-80 overflow-y-auto space-y-2.5 pr-1">
+                {(!agentState?.debugLogs || agentState.debugLogs.length === 0) ? (
+                  <p className="text-xs text-slate-500 py-4 text-center">
+                    No Ollama inference traces recorded yet.
+                  </p>
+                ) : (
+                  agentState.debugLogs.map((log) => (
+                    <div
+                      key={log.id}
+                      className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50 dark:bg-[#060913] p-3 text-xs space-y-1.5 font-mono"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-blue-500 dark:text-blue-300">
+                          {log.task}
+                        </span>
+                        <span className="text-[10px] text-slate-400">
+                          {log.model} • {log.durationMs}ms •{" "}
+                          {new Date(log.timestamp).toLocaleTimeString()}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-pre-wrap break-words">
+                        <strong className="text-slate-700 dark:text-slate-300">Prompt:</strong>{" "}
+                        {log.prompt}
+                      </div>
+                      <div className="text-[11px] text-emerald-600 dark:text-emerald-300 whitespace-pre-wrap break-words">
+                        <strong>Response:</strong> {log.error ? `ERROR: ${log.error}` : log.rawResponse}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </CardSpotlight>
+          )}
+
+          {/* Proposals Filter Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              Agent Proposals for Validation
+            </h2>
+            <div className="flex items-center gap-1.5 rounded-full border border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-[#0c1222]/80 p-1">
+              {(["pending", "approved", "all"] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setProposalFilter(f)}
+                  className={cn(
+                    "px-3 py-1 rounded-full text-xs font-semibold capitalize transition-all cursor-pointer",
+                    proposalFilter === f
+                      ? "bg-gradient-to-r from-blue-600 to-indigo-800 text-white"
+                      : "text-slate-500 dark:text-slate-400 hover:text-white"
+                  )}
+                >
+                  {f} (
+                  {f === "pending"
+                    ? agentState?.stats.pending || 0
+                    : f === "approved"
+                    ? agentState?.stats.approved || 0
+                    : agentState?.stats.total || 0}
+                  )
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Proposals Feed */}
+          <div className="space-y-3">
+            {visibleProposals.length === 0 ? (
+              <CardSpotlight className="p-12 text-center">
+                <Bot className="w-10 h-10 text-blue-500/40 mx-auto mb-3" />
+                <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                  No {proposalFilter === "all" ? "" : proposalFilter} proposals right now
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Qwen continues scanning quietly in the background and will surface new suggestions here.
+                </p>
+              </CardSpotlight>
+            ) : (
+              visibleProposals.map((p) => {
+                const editVal = edits[p.id]?.value ?? (p.proposedValue || "");
+                const editUnit = edits[p.id]?.unit ?? (p.proposedUnit || "");
+                const isPending = p.status === "pending";
+                const isBusy = resolvingId === p.id;
+
+                return (
+                  <CardSpotlight key={p.id} className="p-4 sm:p-5">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                      <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                        <div className="size-10 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-500 dark:text-blue-300 shrink-0">
+                          {p.type === "category_merge" ? (
+                            <GitMerge className="w-5 h-5" />
+                          ) : (
+                            <Cpu className="w-5 h-5" />
+                          )}
+                        </div>
+
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <TechBadge tone={p.type === "category_merge" ? "amber" : "cyan"}>
+                              {p.type === "category_merge" ? "Category Merge" : "Value & Unit"}
+                            </TechBadge>
+                            <TechBadge tone="slate" mono>
+                              {p.confidence}% conf
+                            </TechBadge>
+                            {p.status !== "pending" && (
+                              <TechBadge tone={p.status === "approved" ? "emerald" : "slate"}>
+                                {p.status}
+                              </TechBadge>
+                            )}
+                          </div>
+
+                          {p.type === "category_merge" ? (
+                            <p className="text-sm font-bold text-slate-900 dark:text-white">
+                              Merge &ldquo;{p.sourceCategoryName}
+                              {p.sourceSubcategory ? ` › ${p.sourceSubcategory}` : ""}&rdquo; → &ldquo;
+                              {p.targetCategoryName}
+                              {p.targetSubcategory ? ` › ${p.targetSubcategory}` : ""}&rdquo;{" "}
+                              <span className="font-mono text-xs text-slate-400">
+                                ({p.affectedCount ?? 0} components)
+                              </span>
+                            </p>
+                          ) : (
+                            <p className="text-sm font-bold text-slate-900 dark:text-white">
+                              {p.componentName}{" "}
+                              <span className="font-mono text-xs text-slate-400">
+                                #{p.componentId}
+                              </span>
+                            </p>
+                          )}
+
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {p.reason}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Controls */}
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {p.type === "value_unit" && (
+                          <>
+                            <input
+                              type="text"
+                              disabled={!isPending || isBusy}
+                              value={editVal}
+                              onChange={(e) =>
+                                setEdits((prev) => ({
+                                  ...prev,
+                                  [p.id]: { value: e.target.value, unit: editUnit },
+                                }))
+                              }
+                              className="w-24 h-9 px-2.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-slate-900 dark:text-white outline-none focus:border-blue-500"
+                            />
+                            <select
+                              disabled={!isPending || isBusy}
+                              value={editUnit}
+                              onChange={(e) =>
+                                setEdits((prev) => ({
+                                  ...prev,
+                                  [p.id]: { value: editVal, unit: e.target.value },
+                                }))
+                              }
+                              className="h-9 px-2.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white outline-none focus:border-blue-500"
+                            >
+                              <option value="">—</option>
+                              {ELECTRONIC_UNIT_GROUPS.map((grp) => (
+                                <optgroup key={grp.label} label={grp.label}>
+                                  {grp.units.map((u) => (
+                                    <option key={u.value} value={u.value}>
+                                      {u.value}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              ))}
+                            </select>
+                          </>
+                        )}
+
+                        {isPending && (
+                          <>
+                            <GradientPillButton
+                              variant="primary"
+                              size="sm"
+                              disabled={isBusy}
+                              onClick={() => handleApprove(p)}
+                            >
+                              {isBusy ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5" />
+                              )}
+                              <span>Approve</span>
+                            </GradientPillButton>
+                            <GradientPillButton
+                              variant="ghost"
+                              size="sm"
+                              disabled={isBusy}
+                              onClick={() => handleDismiss(p.id)}
+                              className="border border-slate-200 dark:border-white/10"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>Dismiss</span>
+                            </GradientPillButton>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </CardSpotlight>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: LOCAL CHAT WITH QWEN */}
+      {activeTab === "chat" && (
+        <div className="max-w-4xl mx-auto w-full px-4 sm:px-6 pb-10 flex-1 flex flex-col">
+          <CardSpotlight className="flex-1 flex flex-col min-h-[540px] max-h-[75vh] overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bot className="w-4 h-4 text-blue-500" />
+                <span className="text-sm font-bold text-slate-900 dark:text-white">
+                  Chat with Local Qwen (1.5B)
+                </span>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={includeContext}
+                  onChange={(e) => setIncludeContext(e.target.checked)}
+                  className="w-3.5 h-3.5 accent-blue-600"
+                />
+                <span>Include live inventory context</span>
+              </label>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              {chatMessages.length === 0 ? (
+                <div className="py-12 text-center space-y-4">
+                  <Sparkles className="w-9 h-9 text-blue-500/40 mx-auto" />
+                  <div>
+                    <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                      Ask Qwen about your components or electronics specs
+                    </p>
+                    <p className="text-xs text-slate-400 mt-1">
+                      Runs 100% locally on your Raspberry Pi 4.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap justify-center gap-2 pt-2">
+                    {[
+                      "Quels composants ont un stock faible ?",
+                      "Quelle résistance pour une LED 3.3V ?",
+                      "Résume mes catégories principales",
+                    ].map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => handleSendChat(q)}
+                        className="px-3 py-1.5 rounded-full border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] text-xs text-slate-600 dark:text-slate-300 hover:border-blue-500/40 transition-colors cursor-pointer"
+                      >
+                        {q}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                chatMessages.map((msg, i) => (
+                  <div
+                    key={i}
+                    className={cn(
+                      "flex flex-col max-w-[85%]",
+                      msg.role === "user" ? "ml-auto items-end" : "mr-auto items-start"
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        "rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed",
+                        msg.role === "user"
+                          ? "bg-gradient-to-r from-blue-600 to-indigo-800 text-white"
+                          : "bg-slate-100 dark:bg-white/[0.06] border border-slate-200/70 dark:border-white/10 text-slate-800 dark:text-slate-100"
+                      )}
+                    >
+                      {msg.content}
+                    </div>
+                    {msg.durationMs !== undefined && (
+                      <span className="text-[10px] font-mono text-slate-400 mt-1 px-1">
+                        Qwen • {(msg.durationMs / 1000).toFixed(1)}s
+                      </span>
+                    )}
+                  </div>
+                ))
+              )}
+              {isChatting && (
+                <div className="flex items-center gap-2 text-xs font-mono text-blue-400">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Qwen is thinking...</span>
+                </div>
+              )}
+              <div ref={chatEndRef} />
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSendChat();
+              }}
+              className="p-3 border-t border-slate-200/80 dark:border-white/10 flex items-center gap-2"
+            >
+              <input
+                type="text"
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                placeholder="Ask Qwen anything about your stock or electronics..."
+                className="flex-1 h-10 px-4 rounded-full border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#080d1a] text-sm text-slate-900 dark:text-white outline-none focus:border-blue-500"
+              />
+              <GradientPillButton
+                type="submit"
+                variant="primary"
+                size="md"
+                disabled={isChatting || !chatInput.trim()}
+              >
+                <Send className="w-4 h-4" />
+                <span>Send</span>
+              </GradientPillButton>
+            </form>
+          </CardSpotlight>
+        </div>
+      )}
+
+      {/* TAB 3: BATCH LABELS */}
+      {activeTab === "labels" && <BatchBarcodes />}
+
+      {/* TAB 4: STOCK VALUATION / AUTO-PRICE */}
+      {activeTab === "pricing" && (
+        <div className="max-w-4xl mx-auto w-full px-4 sm:px-6 pb-10">
+          <CardSpotlight className="p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Coins className="w-5 h-5 text-blue-500" />
+                <span>Batch Stock Auto-Pricing & Valuation</span>
+              </h2>
+              <p className="text-sm text-slate-500 dark:text-slate-400 max-w-xl">
+                Scans your unpriced components, queries LCSC pricing tiers and AI estimates, and updates unit prices in Directus.
+              </p>
+            </div>
+            <GradientPillButton
+              variant="primary"
+              size="lg"
+              disabled={loadingPricing}
+              onClick={handleOpenPricing}
+              className="shrink-0"
+            >
+              {loadingPricing ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Sparkles className="w-4 h-4" />
+              )}
+              <span>{loadingPricing ? "Loading SKUs..." : "Launch Auto-Pricer"}</span>
+            </GradientPillButton>
+          </CardSpotlight>
+
+          <BatchAutoPricingModal
+            isOpen={isPricingOpen}
+            onClose={() => setIsPricingOpen(false)}
+            initialComponents={pricingComponents}
+          />
+        </div>
+      )}
+    </main>
+  );
+}

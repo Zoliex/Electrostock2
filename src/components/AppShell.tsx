@@ -8,7 +8,7 @@ import {
   PlusCircle,
   Layers,
   Warehouse,
-  Barcode,
+  Wrench,
   Settings,
   Camera,
   Menu,
@@ -59,9 +59,9 @@ const PRIMARY_LINKS: SidebarLinkItem[] = [
     icon: <Warehouse className="w-5 h-5" />,
   },
   {
-    label: "Batch Labels",
-    href: "/barcodes",
-    icon: <Barcode className="w-5 h-5" />,
+    label: "Tools",
+    href: "/tools",
+    icon: <Wrench className="w-5 h-5" />,
   },
 ];
 
@@ -185,6 +185,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (p.startsWith("/categories")) return "Categories";
     if (p.startsWith("/boxes")) return "Storage Boxes";
     if (p.startsWith("/barcodes")) return "Label Studio";
+    if (p.startsWith("/tools")) return "Lab Tools";
     if (p.startsWith("/settings")) return "System Settings";
     return "Workspace";
   })();
