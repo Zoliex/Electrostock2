@@ -109,7 +109,8 @@ export const StepInventory: React.FC<StepInventoryProps> = ({
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
       {/* Left 2 Columns: Storage, Quantity, Pricing & Barcodes */}
       <div className="lg:col-span-2 space-y-6">
-        <CardSpotlight className="p-5 sm:p-8 space-y-6">
+        <CardSpotlight className="p-5 sm:p-8">
+          <div className="space-y-6">
           <div className="flex items-center gap-2.5 border-b border-slate-200/70 dark:border-white/10 pb-4">
             <div className="flex size-9 items-center justify-center rounded-xl bg-blue-500/12 border border-blue-500/20 text-blue-500 dark:text-blue-300">
               <Package className="w-4 h-4" />
@@ -375,6 +376,7 @@ export const StepInventory: React.FC<StepInventoryProps> = ({
                 </div>
               )}
             </div>
+          </div>
           </div>
         </CardSpotlight>
       </div>

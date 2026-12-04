@@ -1478,7 +1478,7 @@ export function AddComponent() {
 
   return (
     <>
-      <main className="flex flex-1 justify-center py-6 sm:py-8 px-4 sm:px-6 lg:px-12 pb-36">
+      <main className="flex flex-1 justify-center py-6 sm:py-8 px-4 sm:px-6 lg:px-12 pb-10">
         <div className="layout-content-container flex flex-col max-w-[1060px] flex-1 space-y-7">
           {/* Clean Minimalist Page Header */}
           <div className="flex flex-wrap justify-between items-center gap-3">
@@ -1765,86 +1765,84 @@ export function AddComponent() {
                   errors={stepErrors}
                 />
               )}
+
+              {/* Sticky In-Flow Wizard Navigation Bar (never overlaps sidebar or covers fields) */}
+              <div className="sticky bottom-4 z-30 rounded-2xl bg-white/90 dark:bg-[#0c1222]/95 backdrop-blur-2xl border border-slate-200/80 dark:border-white/12 px-4 sm:px-6 py-3.5 shadow-[0_12px_36px_-10px_rgba(0,0,0,0.55)]">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    {currentStep > 1 ? (
+                      <GradientPillButton
+                        variant="secondary"
+                        size="md"
+                        onClick={handlePrevStep}
+                      >
+                        <ArrowLeft className="w-4 h-4" />
+                        <span>Back</span>
+                      </GradientPillButton>
+                    ) : (
+                      <span className="text-xs font-mono text-slate-400 hidden sm:inline">
+                        Step 1/3 • Identification & Basics
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    {uploadProgress && (
+                      <div className="hidden sm:flex flex-col items-end gap-1 mr-2">
+                        <div className="text-[10px] font-mono font-bold text-blue-400 uppercase tracking-wider">
+                          Uploading {uploadProgress.current}/{uploadProgress.total}
+                        </div>
+                        <div className="w-28 h-1.5 bg-slate-200 dark:bg-white/10 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-gradient-to-r from-blue-500 to-indigo-500 transition-all duration-300"
+                            style={{
+                              width: `${
+                                (uploadProgress.current / uploadProgress.total) * 100
+                              }%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {currentStep < 3 ? (
+                      <GradientPillButton
+                        variant="primary"
+                        size="lg"
+                        onClick={handleNextStep}
+                      >
+                        <span>Next: {STEPS[currentStep].shortTitle}</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </GradientPillButton>
+                    ) : (
+                      <GradientPillButton
+                        variant="emerald"
+                        size="lg"
+                        onClick={handleSave}
+                        disabled={isSaving}
+                      >
+                        {isSaving ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>{isEditMode ? "Updating..." : "Saving..."}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Check className="w-4 h-4" />
+                            <span>
+                              {isEditMode ? "Update Component" : "Save Component"}
+                            </span>
+                          </>
+                        )}
+                      </GradientPillButton>
+                    )}
+                  </div>
+                </div>
+              </div>
             </>
           )}
         </div>
       </main>
-
-      {/* Sticky Bottom Wizard Navigation Pill Bar */}
-      {!savedSuccessState && (
-        <div className="fixed bottom-0 inset-x-0 z-40 bg-white/85 dark:bg-[#080d1a]/85 backdrop-blur-2xl border-t border-slate-200/80 dark:border-white/10 px-4 sm:px-8 py-3.5 shadow-[0_-10px_30px_-10px_rgba(0,0,0,0.4)]">
-          <div className="max-w-[1060px] mx-auto flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              {currentStep > 1 ? (
-                <GradientPillButton
-                  variant="secondary"
-                  size="md"
-                  onClick={handlePrevStep}
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                  <span>Back</span>
-                </GradientPillButton>
-              ) : (
-                <span className="text-xs font-mono text-slate-400 hidden sm:inline">
-                  Step 1/3 • Identification & Basics
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-3">
-              {uploadProgress && (
-                <div className="hidden sm:flex flex-col items-end gap-1 mr-2">
-                  <div className="text-[10px] font-mono font-bold text-cyan-400 uppercase tracking-wider">
-                    Uploading {uploadProgress.current}/{uploadProgress.total}
-                  </div>
-                  <div className="w-28 h-1.5 bg-slate-200 dark:bg-white/10 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-300"
-                      style={{
-                        width: `${
-                          (uploadProgress.current / uploadProgress.total) * 100
-                        }%`,
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {currentStep < 3 ? (
-                <GradientPillButton
-                  variant="primary"
-                  size="lg"
-                  onClick={handleNextStep}
-                >
-                  <span>Next: {STEPS[currentStep].shortTitle}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </GradientPillButton>
-              ) : (
-                <GradientPillButton
-                  variant="emerald"
-                  size="lg"
-                  onClick={handleSave}
-                  disabled={isSaving}
-                >
-                  {isSaving ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>{isEditMode ? "Updating..." : "Saving..."}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Check className="w-4 h-4" />
-                      <span>
-                        {isEditMode ? "Update Component" : "Save Component"}
-                      </span>
-                    </>
-                  )}
-                </GradientPillButton>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Live Datasheet & Part Lookup Modal */}
       <DatasheetSearchModal

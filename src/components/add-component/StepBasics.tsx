@@ -172,8 +172,9 @@ export const StepBasics: React.FC<StepBasicsProps> = ({
   ];
 
   return (
-    <CardSpotlight className="p-6 sm:p-8 space-y-6">
-      {/* Header & Smart Lookup Actions */}
+    <CardSpotlight className="p-6 sm:p-8">
+      <div className="space-y-6">
+        {/* Header & Smart Lookup Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-1">
         <div className="flex items-center gap-3">
           <div className="flex size-9 items-center justify-center rounded-xl bg-blue-500/12 border border-blue-500/20 text-blue-500 dark:text-blue-300">
@@ -840,7 +841,7 @@ export const StepBasics: React.FC<StepBasicsProps> = ({
         </div>
 
         {/* Component Value & Unit (Optional) */}
-        <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.02] p-4 sm:p-5 space-y-3">
+        <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.02] p-4 sm:p-5 space-y-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
               Primary Electrical Value & Unit{" "}
@@ -848,7 +849,7 @@ export const StepBasics: React.FC<StepBasicsProps> = ({
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <LabelInputContainer>
               <Label htmlFor="component-value-input">Value</Label>
               <Input
@@ -926,6 +927,7 @@ export const StepBasics: React.FC<StepBasicsProps> = ({
             </p>
           )}
         </LabelInputContainer>
+      </div>
       </div>
     </CardSpotlight>
   );

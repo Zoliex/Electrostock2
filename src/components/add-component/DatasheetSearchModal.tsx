@@ -339,18 +339,18 @@ export const DatasheetSearchModal: React.FC<DatasheetSearchModalProps> = ({
                   )}
                 </div>
 
-                <div className="flex sm:flex-col gap-2 w-full sm:w-auto shrink-0">
+                <div className="flex sm:flex-col gap-2.5 w-full sm:w-52 shrink-0">
                   <GradientPillButton
                     variant="primary"
                     size="sm"
                     disabled={Boolean(applyingPartId)}
                     onClick={() => handleApplyPart(item, "full")}
-                    className="flex-1 sm:w-44"
+                    className="flex-1 sm:w-full whitespace-nowrap"
                   >
                     {isApplyingFull ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                     ) : (
-                      <Sparkles className="w-3.5 h-3.5" />
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
                     )}
                     <span>Auto-Fill Part & PDF</span>
                   </GradientPillButton>
@@ -358,15 +358,15 @@ export const DatasheetSearchModal: React.FC<DatasheetSearchModalProps> = ({
                   {item.datasheetUrl && (
                     <GradientPillButton
                       variant="secondary"
-                      size="xs"
+                      size="sm"
                       disabled={Boolean(applyingPartId)}
                       onClick={() => handleApplyPart(item, "datasheet_only")}
-                      className="flex-1 sm:w-44"
+                      className="flex-1 sm:w-full whitespace-nowrap"
                     >
                       {isApplyingPdf ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                       ) : (
-                        <Download className="w-3.5 h-3.5 text-cyan-500" />
+                        <Download className="w-3.5 h-3.5 text-blue-400 shrink-0" />
                       )}
                       <span>Attach PDF Only</span>
                     </GradientPillButton>

@@ -149,7 +149,8 @@ export const StepSpecs: React.FC<StepSpecsProps> = ({
   return (
     <div className="space-y-6">
       {/* Technical Specifications & Markdown Description */}
-      <CardSpotlight className="p-5 sm:p-8 space-y-5">
+      <CardSpotlight className="p-5 sm:p-8">
+        <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 dark:border-white/10 pb-4">
           <div className="flex items-center gap-2.5">
             <div className="flex size-9 items-center justify-center rounded-xl bg-blue-500/12 border border-blue-500/20 text-blue-500 dark:text-blue-300">
@@ -234,10 +235,12 @@ export const StepSpecs: React.FC<StepSpecsProps> = ({
             </p>
           )}
         </LabelInputContainer>
+        </div>
       </CardSpotlight>
 
       {/* Assets & Documentation */}
-      <CardSpotlight className="p-5 sm:p-8 space-y-6">
+      <CardSpotlight className="p-5 sm:p-8">
+        <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 dark:border-white/10 pb-4">
           <div className="flex items-center gap-2.5">
             <div className="flex size-9 items-center justify-center rounded-xl bg-blue-500/12 border border-blue-500/20 text-blue-500 dark:text-blue-300">
@@ -583,6 +586,7 @@ export const StepSpecs: React.FC<StepSpecsProps> = ({
             placeholder="https://www.lcsc.com/product-detail/... or https://www.mouser.com/..."
           />
         </LabelInputContainer>
+        </div>
       </CardSpotlight>
     </div>
   );
