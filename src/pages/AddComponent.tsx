@@ -1478,27 +1478,15 @@ export function AddComponent() {
     <>
       <main className="flex flex-1 justify-center py-6 sm:py-8 px-4 sm:px-6 lg:px-12 pb-28">
         <div className="layout-content-container flex flex-col max-w-[1060px] flex-1 space-y-6">
-          {/* Page Header */}
+          {/* Clean Minimalist Page Header */}
           <div className="flex flex-wrap justify-between items-center gap-3">
-            <div className="flex flex-col gap-1 min-w-0">
-              <div className="flex items-center gap-3">
-                <h1 className="text-slate-900 dark:text-white text-2xl sm:text-3xl font-extrabold tracking-tight">
-                  {isEditMode
-                    ? "Edit Component"
-                    : isCloneMode
-                    ? "Clone Component"
-                    : "Add Component"}
-                </h1>
-                <TechBadge tone="cyan" mono>
-                  STEP {currentStep}/3
-                </TechBadge>
-              </div>
-              <p className="text-slate-500 dark:text-slate-400 text-xs sm:text-sm">
-                {isEditMode
-                  ? "Update technical specifications, datasheet assets, and storage telemetry."
-                  : "Register a component via LCSC catalog lookup, Gemini AI, or procedural generators."}
-              </p>
-            </div>
+            <h1 className="text-slate-900 dark:text-white text-2xl sm:text-3xl font-extrabold tracking-tight">
+              {isEditMode
+                ? "Edit Component"
+                : isCloneMode
+                ? "Clone Component"
+                : "Add Component"}
+            </h1>
 
             {!savedSuccessState && (
               <div className="flex items-center gap-2 shrink-0">
@@ -1656,18 +1644,11 @@ export function AddComponent() {
                             )}
                           </div>
                           <div className="relative z-10 min-w-0 flex-1 w-full">
-                            <p className="text-[11px] sm:text-xs font-bold truncate">
+                            <p className="text-xs sm:text-sm font-bold truncate">
                               <span className="hidden sm:inline">
-                                {step.id}. {step.title}
+                                {step.id}. {step.shortTitle}
                               </span>
                               <span className="sm:hidden">{step.shortTitle}</span>
-                            </p>
-                            <p
-                              className={`hidden md:block text-[10px] truncate ${
-                                isActive ? "text-blue-100/80" : "text-slate-400"
-                              }`}
-                            >
-                              {step.subtitle}
                             </p>
                           </div>
                         </button>

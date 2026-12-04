@@ -33,10 +33,7 @@ import { Input, Textarea } from "../ui/input";
 import { Label, LabelInputContainer } from "../ui/label";
 import { FileUploadZone } from "../ui/file-upload";
 import { AnimatedPillTabs } from "../ui/tabs";
-import {
-  GradientPillButton,
-  HoverBorderGradientButton,
-} from "../ui/gradient-pill-button";
+import { GradientPillButton } from "../ui/gradient-pill-button";
 
 interface StepSpecsProps {
   formData: ComponentFormData;
@@ -101,6 +98,7 @@ export const StepSpecs: React.FC<StepSpecsProps> = ({
     linkedDatasheetUrl || ""
   );
   const [isAttachingUrl, setIsAttachingUrl] = useState(false);
+  const [showUrlInput, setShowUrlInput] = useState(Boolean(linkedDatasheetUrl));
 
   const {
     isResistor,
@@ -152,43 +150,39 @@ export const StepSpecs: React.FC<StepSpecsProps> = ({
     <div className="space-y-6">
       {/* Technical Specifications & Markdown Description */}
       <CardSpotlight className="p-5 sm:p-8 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 dark:border-white/10 pb-5">
-          <div className="flex items-center gap-3">
-            <div className="flex size-10 items-center justify-center rounded-xl bg-cyan-500/15 border border-cyan-500/25 text-cyan-500">
-              <FileText className="w-5 h-5" />
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 dark:border-white/10 pb-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex size-9 items-center justify-center rounded-xl bg-blue-500/12 border border-blue-500/20 text-blue-500 dark:text-blue-300">
+              <FileText className="w-4 h-4" />
             </div>
-            <div>
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                Specifications & Datasheet
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Technical Markdown specs, official PDF datasheet, and component photos
-              </p>
-            </div>
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+              Specifications & Description
+            </h2>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <GradientPillButton
-              variant="secondary"
-              size="xs"
+            <button
+              type="button"
               onClick={insertSpecTemplate}
+              className="text-xs font-medium text-slate-400 hover:text-blue-400 transition-colors px-2 py-1 cursor-pointer"
             >
-              + Spec Template
-            </GradientPillButton>
+              + Template
+            </button>
 
             {enableAiSuggestions && (
-              <HoverBorderGradientButton
+              <GradientPillButton
+                variant="secondary"
+                size="xs"
                 onClick={onAiFill}
                 disabled={isAiFilling || !formData.name.trim()}
-                className="h-8 px-3 text-xs"
               >
                 {isAiFilling ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" />
                 ) : (
-                  <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+                  <Sparkles className="w-3.5 h-3.5 text-blue-400" />
                 )}
                 <span>Generate with AI</span>
-              </HoverBorderGradientButton>
+              </GradientPillButton>
             )}
 
             <AnimatedPillTabs
@@ -244,40 +238,29 @@ export const StepSpecs: React.FC<StepSpecsProps> = ({
 
       {/* Assets & Documentation */}
       <CardSpotlight className="p-5 sm:p-8 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 dark:border-white/10 pb-4">
           <div className="flex items-center gap-2.5">
-            <div className="flex size-9 items-center justify-center rounded-xl bg-indigo-500/15 border border-indigo-500/25 text-indigo-400">
+            <div className="flex size-9 items-center justify-center rounded-xl bg-blue-500/12 border border-blue-500/20 text-blue-500 dark:text-blue-300">
               <Paperclip className="w-4 h-4" />
             </div>
             <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
-              Assets & Documentation
+              Images & Datasheet
             </h3>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <GradientPillButton
-              variant="secondary"
-              size="sm"
-              onClick={onOpenDatasheetSearch}
-            >
-              <Search className="w-3.5 h-3.5 text-cyan-500" />
-              <span>Lookup Datasheet & Part</span>
-            </GradientPillButton>
-
-            <GradientPillButton
-              variant="emerald"
-              size="sm"
-              onClick={onAutoFillAssets}
-              disabled={isLcscLoading}
-            >
-              {isLcscLoading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="w-3.5 h-3.5" />
-              )}
-              <span>Auto-Fill All Assets</span>
-            </GradientPillButton>
-          </div>
+          <GradientPillButton
+            variant="secondary"
+            size="sm"
+            onClick={onAutoFillAssets}
+            disabled={isLcscLoading}
+          >
+            {isLcscLoading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5 text-blue-400" />
+            )}
+            <span>Auto-Fill Assets</span>
+          </GradientPillButton>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -375,19 +358,21 @@ export const StepSpecs: React.FC<StepSpecsProps> = ({
               <Label>Datasheet (PDF / Pinout)</Label>
               <div className="flex items-center gap-1.5">
                 <GradientPillButton
-                  variant="primary"
+                  variant="ghost"
                   size="xs"
                   onClick={onOpenDatasheetSearch}
+                  className="border border-slate-200/70 dark:border-white/10 text-slate-500 dark:text-slate-300"
                 >
                   <Search className="w-3 h-3" />
                   <span>Lookup PDF</span>
                 </GradientPillButton>
                 <GradientPillButton
-                  variant="secondary"
+                  variant="ghost"
                   size="xs"
                   onClick={() =>
                     onOpenImageSearch("datasheet", `${formData.name} datasheet`)
                   }
+                  className="border border-slate-200/70 dark:border-white/10 text-slate-500 dark:text-slate-300"
                 >
                   <Globe className="w-3 h-3" />
                   <span>Web</span>
@@ -441,55 +426,61 @@ export const StepSpecs: React.FC<StepSpecsProps> = ({
               }
             />
 
-            {/* Direct Datasheet PDF URL Fallback */}
+            {/* Optional Direct PDF URL Toggle */}
             <div className="flex flex-col gap-1.5 pt-1">
-              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                <span className="flex items-center gap-1 font-medium">
-                  <Link2 className="w-3 h-3 text-cyan-500" />
-                  Direct PDF URL Fallback:
-                </span>
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <button
+                  type="button"
+                  onClick={() => setShowUrlInput((v) => !v)}
+                  className="inline-flex items-center gap-1 font-medium hover:text-blue-400 transition-colors cursor-pointer"
+                >
+                  <Link2 className="w-3 h-3" />
+                  <span>{showUrlInput ? "Hide PDF URL input" : "Or paste a direct PDF URL"}</span>
+                </button>
                 {linkedDatasheetUrl && (
                   <a
                     href={linkedDatasheetUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-cyan-500 hover:underline font-semibold"
+                    className="inline-flex items-center gap-1 text-blue-400 hover:underline font-semibold"
                   >
                     <span>Open Linked PDF</span>
                     <ExternalLink className="w-2.5 h-2.5" />
                   </a>
                 )}
               </div>
-              <div className="flex gap-2 items-center">
-                <Input
-                  type="url"
-                  mono
-                  value={manualDatasheetInput}
-                  onChange={(e) => setManualDatasheetInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleAttachUrlClick();
-                    }
-                  }}
-                  placeholder="https://.../datasheet.pdf"
-                  className="h-9 text-xs"
-                  wrapperClassName="flex-1"
-                />
-                <GradientPillButton
-                  variant="secondary"
-                  size="sm"
-                  onClick={handleAttachUrlClick}
-                  disabled={isAttachingUrl || !manualDatasheetInput.trim()}
-                >
-                  {isAttachingUrl ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                  )}
-                  <span>Attach</span>
-                </GradientPillButton>
-              </div>
+              {showUrlInput && (
+                <div className="flex gap-2 items-center">
+                  <Input
+                    type="url"
+                    mono
+                    value={manualDatasheetInput}
+                    onChange={(e) => setManualDatasheetInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAttachUrlClick();
+                      }
+                    }}
+                    placeholder="https://.../datasheet.pdf"
+                    className="h-9 text-xs"
+                    wrapperClassName="flex-1"
+                  />
+                  <GradientPillButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleAttachUrlClick}
+                    disabled={isAttachingUrl || !manualDatasheetInput.trim()}
+                  >
+                    {isAttachingUrl ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                    )}
+                    <span>Attach</span>
+                  </GradientPillButton>
+                </div>
+              )}
             </div>
           </div>
         </div>

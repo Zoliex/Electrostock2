@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React from "react";
 import {
   Package,
   Barcode,
@@ -11,8 +11,6 @@ import {
   Image as ImageIcon,
   Edit3,
   AlertCircle,
-  Smartphone,
-  Wifi,
 } from "lucide-react";
 import BarcodeGenerator from "react-barcode";
 import { toast } from "sonner";
@@ -23,14 +21,6 @@ import {
   StepValidationErrors,
   generateRandomBarcode,
 } from "./types";
-import {
-  NetworkAddressInfo,
-  generateSessionId,
-  generateQrDataUrl,
-  playScanFeedbackSound,
-  buildWsUrl,
-} from "../../lib/scannerSocket";
-import { parseLcscBagScan } from "../../lib/lcsc";
 import { CardSpotlight } from "../ui/card-spotlight";
 import { BackgroundGradient } from "../ui/background-gradient";
 import { Input, Select } from "../ui/input";
@@ -105,82 +95,6 @@ export const StepInventory: React.FC<StepInventoryProps> = ({
   } = procedural;
   const isProcedural = isResistor || isInductor || isTransistor || isCapacitor;
 
-  const [showRemotePhone, setShowRemotePhone] = useState(false);
-  const [phoneCount, setPhoneCount] = useState(0);
-  const [networkAddresses, setNetworkAddresses] = useState<NetworkAddressInfo[]>(
-    []
-  );
-  const [selectedHostOrigin, setSelectedHostOrigin] = useState<string>(
-    () => window.location.origin
-  );
-  const [sessionId] = useState<string>(() => {
-    try {
-      const existing = localStorage.getItem("electrostock_scanner_session_id");
-      if (existing && existing.length >= 4) return existing;
-      const created = generateSessionId();
-      localStorage.setItem("electrostock_scanner_session_id", created);
-      return created;
-    } catch {
-      return generateSessionId();
-    }
-  });
-
-  useEffect(() => {
-    if (!showRemotePhone) return;
-    fetch("/api/network-info")
-      .then((r) => r.json())
-      .then((data) => {
-        if (data && Array.isArray(data.addresses)) {
-          setNetworkAddresses(data.addresses);
-          const isLocalhost =
-            window.location.hostname === "localhost" ||
-            window.location.hostname === "127.0.0.1";
-          if (isLocalhost && data.addresses.length > 0) {
-            const portPart = window.location.port
-              ? `:${window.location.port}`
-              : `:${data.port || 3000}`;
-            setSelectedHostOrigin(
-              `${window.location.protocol}//${data.addresses[0].ip}${portPart}`
-            );
-          }
-        }
-      })
-      .catch(() => {});
-
-    const ws = new WebSocket(buildWsUrl(sessionId, "pc"));
-    ws.onopen = () => {
-      ws.send(
-        JSON.stringify({
-          type: "sync_state",
-          mode: "single_component",
-          items: [],
-          activeRowId: null,
-        })
-      );
-    };
-    ws.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(String(ev.data));
-        if (msg.type === "presence" || msg.type === "init_state") {
-          if (typeof msg.phoneCount === "number") setPhoneCount(msg.phoneCount);
-        } else if (msg.type === "remote_scan" && msg.rawCode) {
-          playScanFeedbackSound("success");
-          const parsed = parseLcscBagScan(msg.rawCode);
-          const code = parsed.internalBagBarcode || parsed.rawNormalized;
-          if (code) {
-            setBarcodes((prev) => (prev.includes(code) ? prev : [...prev, code]));
-            toast.success(`Code reçu du téléphone : ${code}`);
-          }
-        }
-      } catch {
-        // Ignore malformed WS message
-      }
-    };
-    return () => {
-      ws.close();
-    };
-  }, [showRemotePhone, sessionId, setBarcodes]);
-
   const selectedCategory = categories.find(
     (c) => String(c.id) === String(formData.category)
   );
@@ -196,18 +110,13 @@ export const StepInventory: React.FC<StepInventoryProps> = ({
       {/* Left 2 Columns: Storage, Quantity, Pricing & Barcodes */}
       <div className="lg:col-span-2 space-y-6">
         <CardSpotlight className="p-5 sm:p-8 space-y-6">
-          <div className="flex items-center gap-3 border-b border-slate-200/70 dark:border-white/10 pb-5">
-            <div className="flex size-10 items-center justify-center rounded-xl bg-cyan-500/15 border border-cyan-500/25 text-cyan-500">
-              <Package className="w-5 h-5" />
+          <div className="flex items-center gap-2.5 border-b border-slate-200/70 dark:border-white/10 pb-4">
+            <div className="flex size-9 items-center justify-center rounded-xl bg-blue-500/12 border border-blue-500/20 text-blue-500 dark:text-blue-300">
+              <Package className="w-4 h-4" />
             </div>
-            <div>
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                Inventory & Storage Location
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Assign physical storage box, stock count, unit cost, and bag barcodes
-              </p>
-            </div>
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+              Storage & Stock
+            </h2>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
@@ -357,80 +266,15 @@ export const StepInventory: React.FC<StepInventoryProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Label>Internal Bag Barcode / SKU (e.g. X130138209)</Label>
 
-              <div className="flex items-center gap-2">
-                <GradientPillButton
-                  variant="secondary"
-                  size="xs"
-                  onClick={onOpenScanner}
-                >
-                  <Camera className="w-3.5 h-3.5 text-cyan-500" />
-                  <span>Camera</span>
-                </GradientPillButton>
-
-                <GradientPillButton
-                  variant={showRemotePhone ? "emerald" : "secondary"}
-                  size="xs"
-                  onClick={() => setShowRemotePhone((v) => !v)}
-                >
-                  <Smartphone className="w-3.5 h-3.5" />
-                  <span>
-                    {phoneCount > 0
-                      ? `Phone Linked (${phoneCount})`
-                      : "Phone Scanner (WS)"}
-                  </span>
-                </GradientPillButton>
-              </div>
+              <GradientPillButton
+                variant="secondary"
+                size="xs"
+                onClick={onOpenScanner}
+              >
+                <Camera className="w-3.5 h-3.5 text-blue-500" />
+                <span>Camera</span>
+              </GradientPillButton>
             </div>
-
-            {showRemotePhone && (
-              <div className="p-4 rounded-2xl bg-[#070b15] text-white border border-cyan-500/25 flex flex-col sm:flex-row items-center justify-between gap-4">
-                <div className="space-y-2 flex-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <TechBadge tone="emerald" mono>
-                      <Wifi className="w-3 h-3" />
-                      <span>WS : {sessionId}</span>
-                    </TechBadge>
-                    {phoneCount > 0 && (
-                      <span className="text-xs font-bold text-emerald-400">
-                        • {phoneCount} phone connected
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-300">
-                    Scan this QR code with your phone to turn its camera into a wireless barcode gun for this PC.
-                  </p>
-                  <select
-                    value={selectedHostOrigin}
-                    onChange={(e) => setSelectedHostOrigin(e.target.value)}
-                    className="h-8 px-2.5 rounded-full bg-slate-900 border border-white/15 text-xs font-mono text-white"
-                  >
-                    <option value={window.location.origin}>
-                      {window.location.origin}
-                    </option>
-                    {networkAddresses.map((addr) => {
-                      const portPart = window.location.port
-                        ? `:${window.location.port}`
-                        : ":3000";
-                      const url = `${window.location.protocol}//${addr.ip}${portPart}`;
-                      return (
-                        <option key={addr.ip} value={url}>
-                          {url} ({addr.name})
-                        </option>
-                      );
-                    })}
-                  </select>
-                </div>
-                <div className="p-2 bg-white rounded-xl shrink-0">
-                  <img
-                    src={generateQrDataUrl(
-                      `${selectedHostOrigin}/remote-scan?session=${sessionId}`
-                    )}
-                    alt="QR Code Remote Scanner"
-                    className="w-24 h-24 object-contain"
-                  />
-                </div>
-              </div>
-            )}
 
             <div className="flex flex-wrap gap-2 p-2.5 border border-slate-200/90 dark:border-white/12 rounded-xl bg-white dark:bg-[#0b1120] focus-within:border-cyan-500 dark:focus-within:border-cyan-400 focus-within:ring-2 focus-within:ring-cyan-500/20 transition-all">
               {barcodes.map((code) => (
