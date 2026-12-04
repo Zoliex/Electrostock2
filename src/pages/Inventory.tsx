@@ -1,13 +1,54 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Link, useSearchParams, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "motion/react";
-import { Download, Plus, Loader2, Package, Filter, ArrowUpDown, Search, X, AlertTriangle, ChevronLeft, ChevronRight, Layers, Camera, ChevronDown, Minus, Trash2, Sparkles } from "lucide-react";
-import { directus, Component, getFileUrl, ComponentType, Box, ComponentPackage } from "../lib/directus";
+import {
+  Download,
+  Plus,
+  Loader2,
+  Package,
+  Filter,
+  ArrowUpDown,
+  X,
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  Camera,
+  ChevronDown,
+  Minus,
+  Trash2,
+  Sparkles,
+  Cpu,
+  MapPin,
+} from "lucide-react";
+import {
+  directus,
+  Component,
+  getFileUrl,
+  ComponentType,
+  Box,
+  ComponentPackage,
+} from "../lib/directus";
 import { readItems, aggregate, updateItem, deleteItem } from "@directus/sdk";
 import { BarcodeScanner } from "../components/BarcodeScanner";
 import { BatchAutoPricingModal } from "../components/BatchAutoPricingModal";
+import { CardSpotlight } from "../components/ui/card-spotlight";
+import { PlaceholdersAndVanishInput } from "../components/ui/placeholders-and-vanish-input";
+import {
+  GradientPillButton,
+  GradientPillLink,
+  HoverBorderGradientButton,
+} from "../components/ui/gradient-pill-button";
+import { TechBadge, BadgeTone } from "../components/ui/tech-badge";
+import { AnimatedModal } from "../components/ui/animated-modal";
 import { cn } from "../lib/utils";
 import { toast } from "sonner";
+
+const INVENTORY_SEARCH_PLACEHOLDERS = [
+  "Filter by name or MPN (e.g. STM32F103C8T6, RP2040, NE555)...",
+  "Search by LCSC code (C2040) or bag barcode (X130138209)...",
+  "Search electrical specs (10k, 100nF, 3.3V LDO, MOSFET)...",
+];
 
 export function Inventory() {
   const [components, setComponents] = useState<Component[]>([]);
@@ -18,39 +59,44 @@ export function Inventory() {
   const [isLoading, setIsLoading] = useState(true);
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  
+
   const searchQuery = searchParams.get("q") || "";
   const filterParam = searchParams.get("filter");
   const categoryParam = searchParams.get("category");
   const locationParam = searchParams.get("location");
   const packageParam = searchParams.get("package");
+
   const [selectedCategories, setSelectedCategories] = useState<number[]>(
-    categoryParam ? categoryParam.split(',').map(Number).filter(n => !isNaN(n)) : []
+    categoryParam ? categoryParam.split(",").map(Number).filter((n) => !isNaN(n)) : []
   );
   const [isCategoryDropdownOpen, setIsCategoryDropdownOpen] = useState(false);
   const categoryDropdownRef = useRef<HTMLDivElement>(null);
-  
+
   const [selectedLocations, setSelectedLocations] = useState<string[]>(
-    locationParam ? locationParam.split(',') : []
+    locationParam ? locationParam.split(",") : []
   );
   const [isLocationDropdownOpen, setIsLocationDropdownOpen] = useState(false);
   const locationDropdownRef = useRef<HTMLDivElement>(null);
-  
+
   const [selectedPackages, setSelectedPackages] = useState<number[]>(
-    packageParam ? packageParam.split(',').map(Number).filter(n => !isNaN(n)) : []
+    packageParam ? packageParam.split(",").map(Number).filter((n) => !isNaN(n)) : []
   );
   const [isPackageDropdownOpen, setIsPackageDropdownOpen] = useState(false);
   const packageDropdownRef = useRef<HTMLDivElement>(null);
-  const [sortBy, setSortBy] = useState<'name' | 'quantity' | 'date'>('date');
-  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+
+  const [sortBy, setSortBy] = useState<"name" | "quantity" | "date">("date");
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
   const [showFilters, setShowFilters] = useState(false);
   const [showScanner, setShowScanner] = useState(false);
-  
-  // Pagination State
+
   const [currentPage, setCurrentPage] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
   const [itemsPerPage, setItemsPerPage] = useState(20);
   const [criticalThreshold, setCriticalThreshold] = useState(10);
+
+  const [selectedItems, setSelectedItems] = useState<number[]>([]);
+  const [isBulkUpdating, setIsBulkUpdating] = useState(false);
+  const [showBulkDeleteModal, setShowBulkDeleteModal] = useState(false);
 
   useEffect(() => {
     const fetchSettings = async () => {
@@ -71,17 +117,17 @@ export function Inventory() {
 
   useEffect(() => {
     if (categoryParam) {
-      setSelectedCategories(categoryParam.split(',').map(Number).filter(n => !isNaN(n)));
+      setSelectedCategories(categoryParam.split(",").map(Number).filter((n) => !isNaN(n)));
     } else {
       setSelectedCategories([]);
     }
     if (locationParam) {
-      setSelectedLocations(locationParam.split(','));
+      setSelectedLocations(locationParam.split(","));
     } else {
       setSelectedLocations([]);
     }
     if (packageParam) {
-      setSelectedPackages(packageParam.split(',').map(Number).filter(n => !isNaN(n)));
+      setSelectedPackages(packageParam.split(",").map(Number).filter((n) => !isNaN(n)));
     } else {
       setSelectedPackages([]);
     }
@@ -89,13 +135,22 @@ export function Inventory() {
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (categoryDropdownRef.current && !categoryDropdownRef.current.contains(event.target as Node)) {
+      if (
+        categoryDropdownRef.current &&
+        !categoryDropdownRef.current.contains(event.target as Node)
+      ) {
         setIsCategoryDropdownOpen(false);
       }
-      if (locationDropdownRef.current && !locationDropdownRef.current.contains(event.target as Node)) {
+      if (
+        locationDropdownRef.current &&
+        !locationDropdownRef.current.contains(event.target as Node)
+      ) {
         setIsLocationDropdownOpen(false);
       }
-      if (packageDropdownRef.current && !packageDropdownRef.current.contains(event.target as Node)) {
+      if (
+        packageDropdownRef.current &&
+        !packageDropdownRef.current.contains(event.target as Node)
+      ) {
         setIsPackageDropdownOpen(false);
       }
     };
@@ -104,18 +159,26 @@ export function Inventory() {
   }, []);
 
   useEffect(() => {
-    setCurrentPage(1); // Reset to first page on filter change
-  }, [searchQuery, selectedCategories, selectedLocations, selectedPackages, filterParam, sortBy, sortOrder]);
+    setCurrentPage(1);
+  }, [
+    searchQuery,
+    selectedCategories,
+    selectedLocations,
+    selectedPackages,
+    filterParam,
+    sortBy,
+    sortOrder,
+  ]);
 
   useEffect(() => {
     const fetchOptions = async () => {
       try {
         const [fetchedTypes, fetchedLocations, fetchedPackages] = await Promise.all([
-          directus.request(readItems('components_types', { limit: -1, sort: ['name'] })),
-          directus.request(readItems('boxes', { limit: -1, sort: ['name'] })),
-          directus.request(readItems('components_packages', { limit: -1, sort: ['name'] }))
+          directus.request(readItems("components_types", { limit: -1, sort: ["name"] })),
+          directus.request(readItems("boxes", { limit: -1, sort: ["name"] })),
+          directus.request(readItems("components_packages", { limit: -1, sort: ["name"] })),
         ]);
-        
+
         setTypes(fetchedTypes as ComponentType[]);
         setLocations(fetchedLocations as Box[]);
         setPackages(fetchedPackages as ComponentPackage[]);
@@ -138,8 +201,8 @@ export function Inventory() {
             { name: { _icontains: searchQuery } },
             { description: { _icontains: searchQuery } },
             { barcode: { _icontains: searchQuery } },
-            { packet_reference: { _icontains: searchQuery } }
-          ]
+            { packet_reference: { _icontains: searchQuery } },
+          ],
         });
       }
 
@@ -155,59 +218,102 @@ export function Inventory() {
         filter._and.push({ package: { _in: selectedPackages } });
       }
 
-      if (filterParam === 'low_stock') {
+      if (filterParam === "low_stock") {
         filter._and.push({ quantity_available: { _lte: criticalThreshold } });
       }
 
       const queryParams: any = {
-        fields: ['*', 'type.*', 'package.*', 'location.*'] as any,
-        sort: sortBy === 'name' ? (sortOrder === 'asc' ? 'name' : '-name') :
-              sortBy === 'quantity' ? (sortOrder === 'asc' ? 'quantity_available' : '-quantity_available') :
-              (sortOrder === 'asc' ? 'date_created' : '-date_created'),
+        fields: ["*", "type.*", "package.*", "location.*"] as any,
+        sort:
+          sortBy === "name"
+            ? sortOrder === "asc"
+              ? "name"
+              : "-name"
+            : sortBy === "quantity"
+            ? sortOrder === "asc"
+              ? "quantity_available"
+              : "-quantity_available"
+            : sortOrder === "asc"
+            ? "date_created"
+            : "-date_created",
         filter: filter._and.length > 0 ? filter : undefined,
         limit: itemsPerPage,
-        page: currentPage
+        page: currentPage,
       };
 
-      const [response, countResponse] = await Promise.all([
-        directus.request(readItems('components', queryParams)),
-        directus.request(aggregate('components', {
-          query: { filter: filter._and.length > 0 ? filter : undefined },
-          aggregate: { count: '*' }
-        }))
-      ]) as any;
-      
-      const data = Array.isArray(response) ? response : (response.data || []);
+      const [response, countResponse] = (await Promise.all([
+        directus.request(readItems("components", queryParams)),
+        directus.request(
+          aggregate("components", {
+            query: { filter: filter._and.length > 0 ? filter : undefined },
+            aggregate: { count: "*" },
+          })
+        ),
+      ])) as any;
+
+      const data = Array.isArray(response) ? response : response.data || [];
       const totalCount = Number(countResponse[0]?.count || 0);
-      
+
       setComponents(data as unknown as Component[]);
       setTotalItems(totalCount);
 
-      // Auto-redirect if single result matches barcode (only on first page search)
       if (searchQuery && data.length === 1 && currentPage === 1) {
-          const item = data[0] as unknown as Component;
-          if (item.barcode) {
-              const barcodes = item.barcode.split(';').map(b => b.trim().toLowerCase());
-              if (barcodes.includes(searchQuery.toLowerCase())) {
-                   navigate(`/inventory/${item.id}`);
-              }
+        const item = data[0] as unknown as Component;
+        if (item.barcode) {
+          const barcodes = item.barcode
+            .split(";")
+            .map((b) => b.trim().toLowerCase());
+          if (barcodes.includes(searchQuery.toLowerCase())) {
+            navigate(`/inventory/${item.id}`);
           }
+        }
       }
     } catch (error) {
       console.error("Error fetching components:", error);
     } finally {
       setIsLoading(false);
     }
-  }, [searchQuery, selectedCategories, selectedLocations, selectedPackages, filterParam, sortBy, sortOrder, currentPage, navigate, criticalThreshold, itemsPerPage]);
+  }, [
+    searchQuery,
+    selectedCategories,
+    selectedLocations,
+    selectedPackages,
+    filterParam,
+    sortBy,
+    sortOrder,
+    currentPage,
+    navigate,
+    criticalThreshold,
+    itemsPerPage,
+  ]);
 
   useEffect(() => {
     fetchComponents();
   }, [fetchComponents]);
 
-  const getStatus = (quantity: number) => {
-    if (quantity === 0) return { label: "Out of Stock", color: "bg-red-500 text-white", stockColor: "text-red-500 font-bold" };
-    if (quantity <= criticalThreshold) return { label: "Low Stock", color: "bg-orange-500 text-white", stockColor: "text-orange-500 font-bold" };
-    return { label: "Healthy", color: "bg-emerald-500 text-white", stockColor: "text-slate-500" };
+  const getStatus = (
+    quantity: number
+  ): { label: string; tone: BadgeTone; stockColor: string; pulse: boolean } => {
+    if (quantity === 0)
+      return {
+        label: "Out of Stock",
+        tone: "red",
+        stockColor: "text-rose-500 font-extrabold",
+        pulse: false,
+      };
+    if (quantity <= criticalThreshold)
+      return {
+        label: "Low Stock",
+        tone: "amber",
+        stockColor: "text-amber-500 font-extrabold",
+        pulse: true,
+      };
+    return {
+      label: "Healthy",
+      tone: "emerald",
+      stockColor: "text-slate-800 dark:text-slate-100 font-bold",
+      pulse: false,
+    };
   };
 
   const totalPages = Math.ceil(totalItems / itemsPerPage);
@@ -215,30 +321,35 @@ export function Inventory() {
   const handleExport = () => {
     if (components.length === 0) return;
 
-    const headers = ['ID', 'Name', 'Category', 'Quantity', 'Location', 'Description'];
+    const headers = ["ID", "Name", "Category", "Quantity", "Location", "Description"];
     const csvContent = [
-      headers.join(','),
-      ...components.map(comp => {
-        const categoryName = typeof comp.type === 'object' && comp.type ? comp.type.name : '';
-        const locationName = typeof comp.location === 'object' && comp.location ? comp.location.name : '';
-        
+      headers.join(","),
+      ...components.map((comp) => {
+        const categoryName =
+          typeof comp.type === "object" && comp.type ? comp.type.name : "";
+        const locationName =
+          typeof comp.location === "object" && comp.location ? comp.location.name : "";
+
         return [
           comp.id,
           `"${comp.name.replace(/"/g, '""')}"`,
           `"${categoryName.replace(/"/g, '""')}"`,
           comp.quantity_available,
           `"${locationName.replace(/"/g, '""')}"`,
-          `"${(comp.description || '').replace(/"/g, '""')}"`
-        ].join(',');
-      })
-    ].join('\n');
+          `"${(comp.description || "").replace(/"/g, '""')}"`,
+        ].join(",");
+      }),
+    ].join("\n");
 
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement('a');
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const link = document.createElement("a");
     const url = URL.createObjectURL(blob);
-    link.setAttribute('href', url);
-    link.setAttribute('download', `inventory_export_${new Date().toISOString().split('T')[0]}.csv`);
-    link.style.visibility = 'hidden';
+    link.setAttribute("href", url);
+    link.setAttribute(
+      "download",
+      `inventory_export_${new Date().toISOString().split("T")[0]}.csv`
+    );
+    link.style.visibility = "hidden";
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -252,83 +363,56 @@ export function Inventory() {
   };
 
   const toggleCategory = (id: number) => {
-    setSelectedCategories(prev => {
-      const next = prev.includes(id) 
-        ? prev.filter(i => i !== id) 
-        : [...prev, id];
-      
-      // Update URL params
-      setSearchParams(params => {
-        if (next.length > 0) {
-          params.set("category", next.join(','));
-        } else {
-          params.delete("category");
-        }
+    setSelectedCategories((prev) => {
+      const next = prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id];
+      setSearchParams((params) => {
+        if (next.length > 0) params.set("category", next.join(","));
+        else params.delete("category");
         return params;
       });
-      
       return next;
     });
   };
 
   const toggleLocation = (id: string) => {
-    setSelectedLocations(prev => {
-      const next = prev.includes(id) 
-        ? prev.filter(i => i !== id) 
-        : [...prev, id];
-      
-      // Update URL params
-      setSearchParams(params => {
-        if (next.length > 0) {
-          params.set("location", next.join(','));
-        } else {
-          params.delete("location");
-        }
+    setSelectedLocations((prev) => {
+      const next = prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id];
+      setSearchParams((params) => {
+        if (next.length > 0) params.set("location", next.join(","));
+        else params.delete("location");
         return params;
       });
-      
       return next;
     });
   };
 
   const togglePackage = (id: number) => {
-    setSelectedPackages(prev => {
-      const next = prev.includes(id) 
-        ? prev.filter(i => i !== id) 
-        : [...prev, id];
-      
-      // Update URL params
-      setSearchParams(params => {
-        if (next.length > 0) {
-          params.set("package", next.join(','));
-        } else {
-          params.delete("package");
-        }
+    setSelectedPackages((prev) => {
+      const next = prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id];
+      setSearchParams((params) => {
+        if (next.length > 0) params.set("package", next.join(","));
+        else params.delete("package");
         return params;
       });
-      
       return next;
     });
   };
 
-  // Group categories by name
-  const [selectedItems, setSelectedItems] = useState<number[]>([]);
-  const [isBulkUpdating, setIsBulkUpdating] = useState(false);
-  const [showBulkDeleteModal, setShowBulkDeleteModal] = useState(false);
-
-  // Group categories by name
   const groupedCategories = types.reduce((acc, type) => {
-    if (!acc[type.name]) {
-      acc[type.name] = [];
-    }
+    if (!acc[type.name]) acc[type.name] = [];
     acc[type.name].push(type);
     return acc;
   }, {} as Record<string, ComponentType[]>);
 
-  const handleQuickStockUpdate = async (e: React.MouseEvent, id: number, currentQty: number, adjustment: number) => {
+  const handleQuickStockUpdate = async (
+    e: React.MouseEvent,
+    id: number,
+    currentQty: number,
+    adjustment: number
+  ) => {
     e.preventDefault();
     e.stopPropagation();
-    
+
     const newQty = currentQty + adjustment;
     if (newQty < 0) {
       toast.error("Stock cannot be negative");
@@ -336,10 +420,14 @@ export function Inventory() {
     }
 
     try {
-      await directus.request(updateItem('components', id, {
-        quantity_available: newQty
-      }));
-      setComponents(prev => prev.map(c => c.id === id ? { ...c, quantity_available: newQty } : c));
+      await directus.request(
+        updateItem("components", id, {
+          quantity_available: newQty,
+        })
+      );
+      setComponents((prev) =>
+        prev.map((c) => (c.id === id ? { ...c, quantity_available: newQty } : c))
+      );
       toast.success(`Stock updated to ${newQty}`);
     } catch (error) {
       console.error("Error updating stock:", error);
@@ -348,22 +436,18 @@ export function Inventory() {
   };
 
   const toggleItemSelection = (id: number) => {
-    setSelectedItems(prev => 
-      prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]
+    setSelectedItems((prev) =>
+      prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
     );
-  };
-
-  const handleBulkDelete = () => {
-    setShowBulkDeleteModal(true);
   };
 
   const confirmBulkDelete = async () => {
     setIsBulkUpdating(true);
     try {
       for (const id of selectedItems) {
-        await directus.request(deleteItem('components', id));
+        await directus.request(deleteItem("components", id));
       }
-      setComponents(prev => prev.filter(c => !selectedItems.includes(c.id)));
+      setComponents((prev) => prev.filter((c) => !selectedItems.includes(c.id)));
       setSelectedItems([]);
       toast.success("Bulk delete successful");
       setShowBulkDeleteModal(false);
@@ -375,527 +459,791 @@ export function Inventory() {
     }
   };
 
+  const activeFiltersCount =
+    selectedCategories.length +
+    selectedLocations.length +
+    selectedPackages.length +
+    (filterParam === "low_stock" ? 1 : 0);
+
   return (
-    <motion.main 
-      initial={{ opacity: 0, y: 20 }}
+    <motion.main
+      initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.5 }}
-      className="flex-1 max-w-7xl mx-auto w-full px-6 py-8"
+      transition={{ duration: 0.35, ease: "easeOut" }}
+      className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 py-6 sm:py-8"
     >
-      {/* Dashboard Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4 mb-8">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-3xl font-black tracking-tight">Component Inventory</h1>
-          <p className="text-slate-500 dark:text-slate-400">
-            Manage your electronic stock and visual identification.
+      {/* Page Header */}
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-end gap-4 mb-7">
+        <div>
+          <div className="flex items-center gap-3">
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+              Component Inventory
+            </h1>
+            <TechBadge tone="cyan" mono>
+              {totalItems} SKUs
+            </TechBadge>
+          </div>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+            Search, filter, and adjust electronic stock levels in real time.
           </p>
         </div>
-        <div className="flex flex-wrap gap-3">
-          <button
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <GradientPillButton
+            variant="emerald"
+            size="md"
             onClick={() => setIsPricingModalOpen(true)}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 font-semibold text-sm hover:bg-emerald-500/20 transition-all shadow-sm"
           >
-            <Sparkles className="w-4 h-4 text-emerald-500" /> Auto-Price Stock
-          </button>
-          <button 
-            onClick={handleExport}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold text-sm hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
-          >
-            <Download className="w-5 h-5" /> Export
-          </button>
-          <Link to="/inventory/add" className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-white font-semibold text-sm hover:brightness-110 transition-all shadow-lg shadow-primary/20">
-            <Plus className="w-5 h-5" /> New Component
-          </Link>
+            <Sparkles className="w-4 h-4" />
+            <span>Auto-Price Stock</span>
+          </GradientPillButton>
+
+          <HoverBorderGradientButton onClick={handleExport}>
+            <Download className="w-4 h-4 text-cyan-500" />
+            <span>Export</span>
+          </HoverBorderGradientButton>
+
+          <GradientPillLink to="/inventory/add" variant="primary" size="md">
+            <Plus className="w-4 h-4" />
+            <span>New Component</span>
+          </GradientPillLink>
         </div>
       </div>
 
-      {/* Filters & Controls */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 mb-8 shadow-sm">
-        <div className="flex flex-col md:flex-row gap-4 justify-between">
-          {/* Search & Filter Toggle */}
-          <div className="flex gap-2 flex-1">
-            <div className="relative flex-1 flex items-center">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-              <input 
-                value={searchQuery}
-                onChange={(e) => setSearchParams(prev => {
-                  if (e.target.value) prev.set("q", e.target.value);
+      {/* Aceternity Search & Filter Control Panel */}
+      <div className="rounded-2xl border border-slate-200/85 dark:border-white/10 bg-white/85 dark:bg-[#0c1222]/85 backdrop-blur-xl p-4 mb-7 shadow-[0_8px_30px_-12px_rgba(15,23,42,0.12)] dark:shadow-[0_12px_36px_-14px_rgba(0,0,0,0.65)]">
+        <div className="flex flex-col lg:flex-row gap-3.5 justify-between">
+          {/* PlaceholdersAndVanishInput + Filter Toggle */}
+          <div className="flex gap-2.5 flex-1">
+            <PlaceholdersAndVanishInput
+              placeholders={INVENTORY_SEARCH_PLACEHOLDERS}
+              value={searchQuery}
+              onValueChange={(val) =>
+                setSearchParams((prev) => {
+                  if (val) prev.set("q", val);
                   else prev.delete("q");
                   return prev;
-                })}
-                placeholder="Search components..."
-                className="w-full pl-9 pr-10 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none"
-              />
-              <button 
-                onClick={() => setShowScanner(true)}
-                className="absolute right-2 p-1.5 text-slate-400 hover:text-primary transition-colors sm:hidden"
-                title="Scan with Camera"
-              >
-                <Camera className="w-4 h-4" />
-              </button>
-            </div>
-            <button 
+                })
+              }
+              className="flex-1"
+              rightSlot={
+                <button
+                  type="button"
+                  onClick={() => setShowScanner(true)}
+                  className="flex size-7 items-center justify-center rounded-full text-slate-400 hover:bg-cyan-500/15 hover:text-cyan-500 transition-colors cursor-pointer"
+                  title="Scan Barcode with Camera"
+                >
+                  <Camera className="w-4 h-4" />
+                </button>
+              }
+            />
+
+            <GradientPillButton
+              variant={showFilters || activeFiltersCount > 0 ? "primary" : "secondary"}
+              size="md"
               onClick={() => setShowFilters(!showFilters)}
-              className={`px-4 py-2 rounded-lg border text-sm font-semibold flex items-center gap-2 transition-colors ${showFilters ? 'bg-primary/10 border-primary text-primary' : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'}`}
+              className="shrink-0"
             >
-              <Filter className="w-4 h-4" /> Filters
-            </button>
+              <Filter className="w-4 h-4" />
+              <span className="hidden sm:inline">Filters</span>
+              {activeFiltersCount > 0 && (
+                <span className="rounded-full bg-black/25 px-1.5 py-0.2 text-[10px] font-mono font-bold">
+                  {activeFiltersCount}
+                </span>
+              )}
+            </GradientPillButton>
           </div>
 
-          {/* Pagination & Sort Controls */}
-          <div className="flex flex-wrap gap-2 items-center">
-            <div className="flex items-center gap-1 mr-4 bg-slate-50 dark:bg-slate-800 p-1 rounded-lg border border-slate-200 dark:border-slate-700">
+          {/* Pagination, Page Size & Sort Controls */}
+          <div className="flex flex-wrap gap-2 items-center justify-between sm:justify-end">
+            <div className="flex items-center gap-1 rounded-full border border-slate-200/80 dark:border-white/10 bg-slate-100/80 dark:bg-[#080d1a] px-1.5 py-1">
               <button
+                type="button"
                 disabled={currentPage === 1}
-                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                className="p-1.5 rounded-md hover:bg-white dark:hover:bg-slate-700 disabled:opacity-30 transition-colors"
+                onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
+                className="p-1.5 rounded-full hover:bg-white dark:hover:bg-white/10 disabled:opacity-30 transition-colors cursor-pointer"
                 title="Previous Page"
               >
-                <ChevronLeft className="w-4 h-4" />
+                <ChevronLeft className="w-3.5 h-3.5" />
               </button>
-              <span className="text-[10px] font-bold px-2 text-slate-500">
-                Page {currentPage} of {totalPages || 1}
+              <span className="text-[11px] font-mono font-semibold px-2 text-slate-600 dark:text-slate-300">
+                {currentPage} / {totalPages || 1}
               </span>
               <button
+                type="button"
                 disabled={currentPage === totalPages || totalPages === 0}
-                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                className="p-1.5 rounded-md hover:bg-white dark:hover:bg-slate-700 disabled:opacity-30 transition-colors"
+                onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
+                className="p-1.5 rounded-full hover:bg-white dark:hover:bg-white/10 disabled:opacity-30 transition-colors cursor-pointer"
                 title="Next Page"
               >
-                <ChevronRight className="w-4 h-4" />
+                <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </div>
-            <div className="flex items-center gap-2 mr-2">
-              <Layers className="w-4 h-4 text-slate-400" />
-              <select 
+
+            <div className="flex items-center gap-1.5">
+              <Layers className="w-3.5 h-3.5 text-slate-400 hidden sm:inline" />
+              <select
                 value={itemsPerPage}
                 onChange={(e) => {
                   setItemsPerPage(Number(e.target.value));
                   setCurrentPage(1);
                 }}
-                className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] font-bold outline-none focus:border-primary"
+                className="h-9 px-3 rounded-full border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#080d1a] text-xs font-mono font-semibold outline-none focus:border-cyan-500 cursor-pointer"
                 title="Items per page"
               >
-                <option value={10}>10 / page</option>
-                <option value={20}>20 / page</option>
-                <option value={50}>50 / page</option>
-                <option value={100}>100 / page</option>
+                <option value={10}>10 / pg</option>
+                <option value={20}>20 / pg</option>
+                <option value={50}>50 / pg</option>
+                <option value={100}>100 / pg</option>
               </select>
             </div>
-            <span className="text-xs font-bold text-slate-400 uppercase mr-2 hidden sm:inline-block">
-              {totalItems} items found
-            </span>
-            <select 
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as any)}
-              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-medium outline-none focus:border-primary"
-            >
-              <option value="date">Date Added</option>
-              <option value="name">Name</option>
-              <option value="quantity">Quantity</option>
-            </select>
-            <button 
-              onClick={() => setSortOrder(prev => prev === 'asc' ? 'desc' : 'asc')}
-              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-            >
-              <ArrowUpDown className={`w-4 h-4 transition-transform ${sortOrder === 'asc' ? 'rotate-180' : ''}`} />
-            </button>
+
+            <div className="flex items-center gap-1.5">
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as any)}
+                className="h-9 px-3.5 rounded-full border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#080d1a] text-xs font-semibold outline-none focus:border-cyan-500 cursor-pointer"
+              >
+                <option value="date">Date Added</option>
+                <option value="name">Name</option>
+                <option value="quantity">Quantity</option>
+              </select>
+
+              <button
+                type="button"
+                onClick={() => setSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))}
+                title="Toggle sort direction"
+                className="flex size-9 items-center justify-center rounded-full border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#080d1a] hover:border-cyan-500/50 transition-colors cursor-pointer"
+              >
+                <ArrowUpDown
+                  className={cn(
+                    "w-3.5 h-3.5 transition-transform duration-200",
+                    sortOrder === "asc" && "rotate-180 text-cyan-500"
+                  )}
+                />
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Expanded Filters */}
-        {showFilters && (
-          <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 md:grid-cols-3 gap-4 animate-in slide-in-from-top-2 duration-200">
-            <div className="relative" ref={categoryDropdownRef}>
-              <label className="text-xs font-bold text-slate-500 uppercase mb-1.5 block">Category</label>
-              <button
-                onClick={() => setIsCategoryDropdownOpen(!isCategoryDropdownOpen)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm outline-none focus:border-primary flex items-center justify-between min-h-[38px]"
-              >
-                <span className="truncate">
-                  {selectedCategories.length === 0 
-                    ? "All Categories" 
-                    : selectedCategories.length === 1 
-                      ? (() => {
-                          const type = types.find(t => t.id === selectedCategories[0]);
-                          return type ? (type.subcategory ? `${type.name} - ${type.subcategory}` : type.name) : "1 selected";
-                        })()
-                      : `${selectedCategories.length} selected`}
-                </span>
-                <ChevronDown className={cn("w-4 h-4 transition-transform", isCategoryDropdownOpen && "rotate-180")} />
-              </button>
-              
-              {isCategoryDropdownOpen && (
-                <div className="absolute z-50 top-full left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl max-h-60 overflow-y-auto p-1 animate-in fade-in slide-in-from-top-1">
+        {/* Expanded Multi-Select Filters */}
+        <AnimatePresence>
+          {showFilters && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.22 }}
+              className="overflow-visible"
+            >
+              <div className="mt-4 pt-4 border-t border-slate-200/70 dark:border-white/10 grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* Category Filter */}
+                <div className="relative" ref={categoryDropdownRef}>
+                  <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1.5 block">
+                    Category
+                  </label>
                   <button
-                    onClick={() => {
-                      setSelectedCategories([]);
-                      setSearchParams(p => { p.delete("category"); return p; });
-                      setIsCategoryDropdownOpen(false);
-                    }}
-                    className={cn(
-                      "w-full text-left px-3 py-2 rounded-md text-sm transition-colors mb-1",
-                      selectedCategories.length === 0 ? "bg-primary/10 text-primary font-bold" : "hover:bg-slate-50 dark:hover:bg-slate-800"
-                    )}
+                    type="button"
+                    onClick={() => setIsCategoryDropdownOpen(!isCategoryDropdownOpen)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#080d1a] text-sm outline-none hover:border-cyan-500/40 flex items-center justify-between cursor-pointer"
                   >
-                    All Categories
+                    <span className="truncate">
+                      {selectedCategories.length === 0
+                        ? "All Categories"
+                        : selectedCategories.length === 1
+                        ? (() => {
+                            const type = types.find((t) => t.id === selectedCategories[0]);
+                            return type
+                              ? type.subcategory
+                                ? `${type.name} - ${type.subcategory}`
+                                : type.name
+                              : "1 selected";
+                          })()
+                        : `${selectedCategories.length} selected`}
+                    </span>
+                    <ChevronDown
+                      className={cn(
+                        "w-4 h-4 transition-transform",
+                        isCategoryDropdownOpen && "rotate-180"
+                      )}
+                    />
                   </button>
-                  {Object.entries(groupedCategories).map(([name, subTypes]) => (
-                    <div key={name} className="mb-2">
-                      <div className="px-3 py-1 text-[10px] font-black uppercase tracking-widest text-slate-400 bg-slate-50 dark:bg-slate-800/50 rounded-md mb-1">
-                        {name}
-                      </div>
-                      {subTypes.map(t => (
+
+                  {isCategoryDropdownOpen && (
+                    <div className="absolute z-50 top-full left-0 right-0 mt-1.5 bg-white dark:bg-[#0c1222] border border-slate-200 dark:border-white/15 rounded-xl shadow-2xl max-h-64 overflow-y-auto p-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedCategories([]);
+                          setSearchParams((p) => {
+                            p.delete("category");
+                            return p;
+                          });
+                          setIsCategoryDropdownOpen(false);
+                        }}
+                        className={cn(
+                          "w-full text-left px-3 py-2 rounded-lg text-xs font-semibold transition-colors mb-1 cursor-pointer",
+                          selectedCategories.length === 0
+                            ? "bg-cyan-500/15 text-cyan-600 dark:text-cyan-300"
+                            : "hover:bg-slate-100 dark:hover:bg-white/5"
+                        )}
+                      >
+                        All Categories
+                      </button>
+                      {Object.entries(groupedCategories).map(([name, subTypes]) => (
+                        <div key={name} className="mb-2">
+                          <div className="px-3 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400 bg-slate-50 dark:bg-white/[0.04] rounded-md mb-1">
+                            {name}
+                          </div>
+                          {subTypes.map((t) => (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => toggleCategory(t.id)}
+                              className={cn(
+                                "w-full text-left px-3 py-2 rounded-lg text-xs transition-colors flex items-center justify-between cursor-pointer",
+                                selectedCategories.includes(t.id)
+                                  ? "bg-cyan-500/15 text-cyan-600 dark:text-cyan-300 font-bold"
+                                  : "hover:bg-slate-100 dark:hover:bg-white/5"
+                              )}
+                            >
+                              <span>
+                                {t.subcategory ? `${name} › ${t.subcategory}` : name}
+                              </span>
+                              {selectedCategories.includes(t.id) && (
+                                <span className="size-2 rounded-full bg-cyan-400" />
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Location Filter */}
+                <div className="relative" ref={locationDropdownRef}>
+                  <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1.5 block">
+                    Storage Box
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setIsLocationDropdownOpen(!isLocationDropdownOpen)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#080d1a] text-sm outline-none hover:border-cyan-500/40 flex items-center justify-between cursor-pointer"
+                  >
+                    <span className="truncate">
+                      {selectedLocations.length === 0
+                        ? "All Storage Boxes"
+                        : selectedLocations.length === 1
+                        ? locations.find((l) => l.id === selectedLocations[0])?.name ||
+                          "1 selected"
+                        : `${selectedLocations.length} selected`}
+                    </span>
+                    <ChevronDown
+                      className={cn(
+                        "w-4 h-4 transition-transform",
+                        isLocationDropdownOpen && "rotate-180"
+                      )}
+                    />
+                  </button>
+
+                  {isLocationDropdownOpen && (
+                    <div className="absolute z-50 top-full left-0 right-0 mt-1.5 bg-white dark:bg-[#0c1222] border border-slate-200 dark:border-white/15 rounded-xl shadow-2xl max-h-64 overflow-y-auto p-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedLocations([]);
+                          setSearchParams((p) => {
+                            p.delete("location");
+                            return p;
+                          });
+                          setIsLocationDropdownOpen(false);
+                        }}
+                        className={cn(
+                          "w-full text-left px-3 py-2 rounded-lg text-xs font-semibold transition-colors mb-1 cursor-pointer",
+                          selectedLocations.length === 0
+                            ? "bg-cyan-500/15 text-cyan-600 dark:text-cyan-300"
+                            : "hover:bg-slate-100 dark:hover:bg-white/5"
+                        )}
+                      >
+                        All Storage Boxes
+                      </button>
+                      {locations.map((l) => (
                         <button
-                          key={t.id}
-                          onClick={() => toggleCategory(t.id)}
+                          key={l.id}
+                          type="button"
+                          onClick={() => toggleLocation(l.id)}
                           className={cn(
-                            "w-full text-left px-3 py-2 rounded-md text-sm transition-colors flex items-center justify-between",
-                            selectedCategories.includes(t.id) ? "bg-primary/10 text-primary font-bold" : "hover:bg-slate-50 dark:hover:bg-slate-800"
+                            "w-full text-left px-3 py-2 rounded-lg text-xs transition-colors flex items-center justify-between cursor-pointer",
+                            selectedLocations.includes(l.id)
+                              ? "bg-cyan-500/15 text-cyan-600 dark:text-cyan-300 font-bold"
+                              : "hover:bg-slate-100 dark:hover:bg-white/5"
                           )}
                         >
-                          <span>{t.subcategory ? `${name} - ${t.subcategory}` : name}</span>
-                          {selectedCategories.includes(t.id) && <div className="w-2 h-2 rounded-full bg-primary" />}
+                          <span className="truncate">
+                            {l.name}{" "}
+                            {l.unique_id && (
+                              <span className="font-mono text-[11px] text-slate-400">
+                                ({l.unique_id})
+                              </span>
+                            )}
+                          </span>
+                          {selectedLocations.includes(l.id) && (
+                            <span className="size-2 rounded-full bg-cyan-400" />
+                          )}
                         </button>
                       ))}
                     </div>
-                  ))}
+                  )}
                 </div>
-              )}
-            </div>
-            <div className="relative" ref={locationDropdownRef}>
-              <label className="text-xs font-bold text-slate-500 uppercase mb-1.5 block">Location</label>
-              <button
-                onClick={() => setIsLocationDropdownOpen(!isLocationDropdownOpen)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm outline-none focus:border-primary flex items-center justify-between min-h-[38px]"
-              >
-                <span className="truncate">
-                  {selectedLocations.length === 0 
-                    ? "All Locations" 
-                    : selectedLocations.length === 1 
-                      ? locations.find(l => l.id === selectedLocations[0])?.name || "1 selected"
-                      : `${selectedLocations.length} selected`}
-                </span>
-                <ChevronDown className={cn("w-4 h-4 transition-transform", isLocationDropdownOpen && "rotate-180")} />
-              </button>
-              
-              {isLocationDropdownOpen && (
-                <div className="absolute z-50 top-full left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl max-h-60 overflow-y-auto p-1 animate-in fade-in slide-in-from-top-1">
-                  <button
-                    onClick={() => {
-                      setSelectedLocations([]);
-                      setSearchParams(p => { p.delete("location"); return p; });
-                      setIsLocationDropdownOpen(false);
-                    }}
-                    className={cn(
-                      "w-full text-left px-3 py-2 rounded-md text-sm transition-colors mb-1",
-                      selectedLocations.length === 0 ? "bg-primary/10 text-primary font-bold" : "hover:bg-slate-50 dark:hover:bg-slate-800"
-                    )}
-                  >
-                    All Locations
-                  </button>
-                  {locations.map(l => (
-                    <button
-                      key={l.id}
-                      onClick={() => toggleLocation(l.id)}
-                      className={cn(
-                        "w-full text-left px-3 py-2 rounded-md text-sm transition-colors flex items-center justify-between",
-                        selectedLocations.includes(l.id) ? "bg-primary/10 text-primary font-bold" : "hover:bg-slate-50 dark:hover:bg-slate-800"
-                      )}
-                    >
-                      <span>{l.name}</span>
-                      {selectedLocations.includes(l.id) && <div className="w-2 h-2 rounded-full bg-primary" />}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            <div className="relative" ref={packageDropdownRef}>
-              <label className="text-xs font-bold text-slate-500 uppercase mb-1.5 block">Package</label>
-              <button
-                onClick={() => setIsPackageDropdownOpen(!isPackageDropdownOpen)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm outline-none focus:border-primary flex items-center justify-between min-h-[38px]"
-              >
-                <span className="truncate">
-                  {selectedPackages.length === 0 
-                    ? "All Packages" 
-                    : selectedPackages.length === 1 
-                      ? packages.find(p => p.id === selectedPackages[0])?.name || "1 selected"
-                      : `${selectedPackages.length} selected`}
-                </span>
-                <ChevronDown className={cn("w-4 h-4 transition-transform", isPackageDropdownOpen && "rotate-180")} />
-              </button>
-              
-              {isPackageDropdownOpen && (
-                <div className="absolute z-50 top-full left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl max-h-60 overflow-y-auto p-1 animate-in fade-in slide-in-from-top-1">
-                  <button
-                    onClick={() => {
-                      setSelectedPackages([]);
-                      setSearchParams(p => { p.delete("package"); return p; });
-                      setIsPackageDropdownOpen(false);
-                    }}
-                    className={cn(
-                      "w-full text-left px-3 py-2 rounded-md text-sm transition-colors mb-1",
-                      selectedPackages.length === 0 ? "bg-primary/10 text-primary font-bold" : "hover:bg-slate-50 dark:hover:bg-slate-800"
-                    )}
-                  >
-                    All Packages
-                  </button>
-                  {packages.map(p => (
-                    <button
-                      key={p.id}
-                      onClick={() => togglePackage(p.id)}
-                      className={cn(
-                        "w-full text-left px-3 py-2 rounded-md text-sm transition-colors flex items-center justify-between",
-                        selectedPackages.includes(p.id) ? "bg-primary/10 text-primary font-bold" : "hover:bg-slate-50 dark:hover:bg-slate-800"
-                      )}
-                    >
-                      <span>{p.name}</span>
-                      {selectedPackages.includes(p.id) && <div className="w-2 h-2 rounded-full bg-primary" />}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            <div className="md:col-span-3 flex justify-end">
-              <button 
-                onClick={clearFilters}
-                className="text-xs font-bold text-red-500 hover:text-red-600 flex items-center gap-1"
-              >
-                <X className="w-3 h-3" /> Clear Filters
-              </button>
-            </div>
-          </div>
-        )}
 
-        {/* Low Stock Filter Banner */}
-        {filterParam === 'low_stock' && (
-          <div className="mt-4 flex items-center justify-between bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800 rounded-lg p-3 text-sm text-orange-800 dark:text-orange-200 animate-in fade-in slide-in-from-top-2 duration-200">
+                {/* Package Filter */}
+                <div className="relative" ref={packageDropdownRef}>
+                  <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1.5 block">
+                    Package / Footprint
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setIsPackageDropdownOpen(!isPackageDropdownOpen)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#080d1a] text-sm font-mono outline-none hover:border-cyan-500/40 flex items-center justify-between cursor-pointer"
+                  >
+                    <span className="truncate">
+                      {selectedPackages.length === 0
+                        ? "All Packages"
+                        : selectedPackages.length === 1
+                        ? packages.find((p) => p.id === selectedPackages[0])?.name ||
+                          "1 selected"
+                        : `${selectedPackages.length} selected`}
+                    </span>
+                    <ChevronDown
+                      className={cn(
+                        "w-4 h-4 transition-transform",
+                        isPackageDropdownOpen && "rotate-180"
+                      )}
+                    />
+                  </button>
+
+                  {isPackageDropdownOpen && (
+                    <div className="absolute z-50 top-full left-0 right-0 mt-1.5 bg-white dark:bg-[#0c1222] border border-slate-200 dark:border-white/15 rounded-xl shadow-2xl max-h-64 overflow-y-auto p-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPackages([]);
+                          setSearchParams((p) => {
+                            p.delete("package");
+                            return p;
+                          });
+                          setIsPackageDropdownOpen(false);
+                        }}
+                        className={cn(
+                          "w-full text-left px-3 py-2 rounded-lg text-xs font-semibold transition-colors mb-1 cursor-pointer",
+                          selectedPackages.length === 0
+                            ? "bg-cyan-500/15 text-cyan-600 dark:text-cyan-300"
+                            : "hover:bg-slate-100 dark:hover:bg-white/5"
+                        )}
+                      >
+                        All Packages
+                      </button>
+                      {packages.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => togglePackage(p.id)}
+                          className={cn(
+                            "w-full text-left px-3 py-2 rounded-lg text-xs font-mono transition-colors flex items-center justify-between cursor-pointer",
+                            selectedPackages.includes(p.id)
+                              ? "bg-cyan-500/15 text-cyan-600 dark:text-cyan-300 font-bold"
+                              : "hover:bg-slate-100 dark:hover:bg-white/5"
+                          )}
+                        >
+                          <span>{p.name}</span>
+                          {selectedPackages.includes(p.id) && (
+                            <span className="size-2 rounded-full bg-cyan-400" />
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="md:col-span-3 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className="inline-flex items-center gap-1 rounded-full border border-rose-500/25 bg-rose-500/10 px-3 py-1 text-xs font-semibold text-rose-500 hover:bg-rose-500/20 transition-colors cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                    <span>Reset all filters</span>
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Low Stock Active Banner */}
+        {filterParam === "low_stock" && (
+          <div className="mt-4 flex items-center justify-between rounded-xl border border-amber-500/30 bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-transparent px-4 py-2.5 text-xs sm:text-sm text-amber-700 dark:text-amber-300">
             <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-orange-600 dark:text-orange-400" />
-              <span className="font-semibold">Filtering by Low Stock (≤ {criticalThreshold} units)</span>
+              <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+              <span className="font-semibold">
+                Filtering Low Stock (<span className="font-mono">≤ {criticalThreshold}</span> units)
+              </span>
             </div>
-            <button 
+            <button
+              type="button"
               onClick={() => {
                 const newParams = new URLSearchParams(searchParams);
                 newParams.delete("filter");
                 setSearchParams(newParams);
               }}
-              className="text-orange-600 dark:text-orange-400 hover:text-orange-800 dark:hover:text-orange-200 font-bold text-xs uppercase tracking-wider flex items-center gap-1 transition-colors"
+              className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-0.5 text-xs font-bold hover:bg-amber-500/30 transition-colors cursor-pointer"
             >
-              Clear Filter <X className="w-3 h-3" />
+              <span>Clear</span>
+              <X className="w-3 h-3" />
             </button>
           </div>
         )}
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-6" id="inventory-grid">
+      {/* Component Spotlight Grid */}
+      <div
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-5"
+        id="inventory-grid"
+      >
         {isLoading ? (
-          <div className="col-span-full flex flex-col items-center justify-center py-20 text-slate-400">
-            <Loader2 className="w-8 h-8 animate-spin mb-4" />
-            <p>Loading inventory...</p>
+          <div className="col-span-full flex flex-col items-center justify-center py-24 text-slate-400 gap-3">
+            <Loader2 className="w-8 h-8 animate-spin text-cyan-500" />
+            <p className="text-xs font-mono">Querying Directus inventory...</p>
           </div>
         ) : components.length === 0 ? (
-          <div className="col-span-full flex flex-col items-center justify-center py-20 text-slate-400">
-            <Package className="w-12 h-12 mb-4 opacity-20" />
-            <p>{searchQuery ? `No components found matching "${searchQuery}"` : "No components found. Add your first one!"}</p>
-            {(selectedCategories.length > 0 || selectedLocations.length > 0 || selectedPackages.length > 0) && (
-              <button onClick={clearFilters} className="mt-4 text-primary text-sm font-bold hover:underline">
-                Clear all filters
-              </button>
+          <CardSpotlight className="col-span-full flex flex-col items-center justify-center py-20 text-center px-6">
+            <div className="mb-4 flex size-14 items-center justify-center rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-white/5 text-slate-400">
+              <Package className="w-7 h-7" />
+            </div>
+            <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+              {searchQuery
+                ? `No components match "${searchQuery}"`
+                : "Your inventory is currently empty."}
+            </p>
+            {activeFiltersCount > 0 || searchQuery ? (
+              <GradientPillButton
+                variant="secondary"
+                size="sm"
+                onClick={clearFilters}
+                className="mt-4"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Clear search & filters</span>
+              </GradientPillButton>
+            ) : (
+              <GradientPillLink to="/inventory/add" size="sm" className="mt-4">
+                <Plus className="w-4 h-4" />
+                <span>Add First Component</span>
+              </GradientPillLink>
             )}
-          </div>
+          </CardSpotlight>
         ) : (
           components.map((comp) => {
             const status = getStatus(comp.quantity_available);
             const categoryName = (comp.type as ComponentType)?.name || "Uncategorized";
             const subcategoryName = (comp.type as ComponentType)?.subcategory || "";
-            
+            const pkgName = (comp.package as ComponentPackage)?.name || "";
+            const locObj = typeof comp.location === "object" ? (comp.location as Box) : null;
+            const isSelected = selectedItems.includes(comp.id);
+
             return (
-              <div key={comp.id} className="relative group">
-                <div className="absolute top-3 left-3 z-20">
-                  <input 
-                    type="checkbox"
-                    checked={selectedItems.includes(comp.id)}
-                    onChange={() => toggleItemSelection(comp.id)}
-                    className="w-5 h-5 rounded border-slate-300 text-primary focus:ring-primary cursor-pointer opacity-0 group-hover:opacity-100 transition-opacity checked:opacity-100"
-                  />
-                </div>
-                <Link
-                  to={`/inventory/${comp.id}`}
+              <CardSpotlight
+                key={comp.id}
+                radius={220}
+                className={cn(
+                  "group relative flex flex-col transition-all",
+                  isSelected &&
+                    "border-cyan-400 dark:border-cyan-400 ring-2 ring-cyan-400/25"
+                )}
+              >
+                {/* Selection Checkbox */}
+                <div
                   className={cn(
-                    "bg-white dark:bg-slate-900 rounded-xl overflow-hidden border transition-all shadow-sm block relative",
-                    selectedItems.includes(comp.id) ? "border-primary ring-2 ring-primary/20" : "border-slate-200 dark:border-slate-800 hover:border-primary/50"
+                    "absolute top-3 left-3 z-20 transition-opacity",
+                    isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
                   )}
                 >
-                  <div className="aspect-square w-full bg-slate-100 dark:bg-slate-800 relative">
-                    <div
-                      className="absolute inset-0 bg-cover bg-center group-hover:scale-105 transition-transform duration-500"
-                      style={{ backgroundImage: `url('${getFileUrl(comp.main_image)}')` }}
-                    ></div>
-                    <div className="absolute top-3 right-3 z-10">
-                      <span
-                        className={`px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider ${status.color}`}
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${comp.name}`}
+                    checked={isSelected}
+                    onChange={() => toggleItemSelection(comp.id)}
+                    className="size-4.5 rounded border-white/30 bg-slate-900/80 text-cyan-500 focus:ring-cyan-400 cursor-pointer"
+                  />
+                </div>
+
+                <Link to={`/inventory/${comp.id}`} className="flex flex-col h-full">
+                  {/* Image Header */}
+                  <div className="aspect-[4/3] w-full bg-slate-100/90 dark:bg-[#070b15] relative overflow-hidden border-b border-slate-200/70 dark:border-white/[0.06]">
+                    {comp.main_image ? (
+                      <img
+                        src={getFileUrl(comp.main_image)}
+                        alt={comp.name}
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-contain p-2 group-hover:scale-105 transition-transform duration-500"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-slate-300 dark:text-slate-700">
+                        <Cpu className="w-10 h-10" />
+                      </div>
+                    )}
+
+                    <div className="absolute top-2.5 right-2.5 z-10">
+                      <TechBadge
+                        tone={status.tone}
+                        dot
+                        pulseDot={status.pulse}
+                        className="backdrop-blur-md bg-white/85 dark:bg-slate-950/75"
                       >
                         {status.label}
-                      </span>
+                      </TechBadge>
                     </div>
+
+                    {pkgName && (
+                      <div className="absolute bottom-2 left-2.5 z-10">
+                        <span className="rounded-md border border-slate-300/70 dark:border-white/15 bg-white/90 dark:bg-slate-950/80 px-1.5 py-0.5 text-[10px] font-mono font-bold text-slate-700 dark:text-slate-200 backdrop-blur-md">
+                          {pkgName}
+                        </span>
+                      </div>
+                    )}
                   </div>
-                  <div className="p-4">
-                    <p className={`text-[10px] font-bold uppercase tracking-tighter mb-1 text-primary truncate`}>
-                      {categoryName}{subcategoryName ? ` - ${subcategoryName}` : ''}
-                    </p>
-                    <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100 truncate" title={comp.name}>{comp.name}</h3>
-                    <div className="mt-3 flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className={`text-xs font-bold ${status.stockColor}`}>{comp.quantity_available}</span>
-                        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <button 
-                            onClick={(e) => handleQuickStockUpdate(e, comp.id, comp.quantity_available, -1)}
-                            className="p-1 rounded bg-slate-100 dark:bg-slate-800 hover:bg-red-100 dark:hover:bg-red-900/30 text-slate-400 hover:text-red-500 transition-colors"
+
+                  {/* Metadata Body */}
+                  <div className="p-4 flex flex-col flex-1 justify-between gap-3">
+                    <div>
+                      <div className="flex items-center justify-between gap-1.5 mb-1">
+                        <p className="text-[11px] font-semibold text-cyan-600 dark:text-cyan-400 truncate">
+                          {categoryName}
+                          {subcategoryName ? ` › ${subcategoryName}` : ""}
+                        </p>
+                        <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                          #{comp.id}
+                        </span>
+                      </div>
+
+                      <h3
+                        className="font-bold text-sm text-slate-900 dark:text-slate-100 group-hover:text-cyan-500 dark:group-hover:text-cyan-300 transition-colors line-clamp-1"
+                        title={comp.name}
+                      >
+                        {comp.name}
+                      </h3>
+
+                      {(comp.packet_reference || locObj) && (
+                        <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+                          <span className="truncate">
+                            {comp.packet_reference || "—"}
+                          </span>
+                          {locObj && (
+                            <span
+                              className="inline-flex items-center gap-0.5 truncate text-slate-500 dark:text-slate-400"
+                              title={locObj.name}
+                            >
+                              <MapPin className="w-3 h-3 shrink-0 text-indigo-400" />
+                              {locObj.unique_id || locObj.name}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Footer Strip: Stock Stepper & Unit Price */}
+                    <div className="pt-2.5 border-t border-slate-200/70 dark:border-white/[0.07] flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className={cn("text-sm font-mono", status.stockColor)}>
+                          {comp.quantity_available}
+                        </span>
+                        <span className="text-[10px] text-slate-400">pcs</span>
+                        <div className="flex items-center gap-1 ml-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                          <button
+                            type="button"
+                            onClick={(e) =>
+                              handleQuickStockUpdate(
+                                e,
+                                comp.id,
+                                comp.quantity_available,
+                                -1
+                              )
+                            }
+                            aria-label="Decrease stock by 1"
+                            className="flex size-6 items-center justify-center rounded-full border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-white/5 text-slate-500 hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-500 transition-colors cursor-pointer"
                           >
                             <Minus className="w-3 h-3" />
                           </button>
-                          <button 
-                            onClick={(e) => handleQuickStockUpdate(e, comp.id, comp.quantity_available, 1)}
-                            className="p-1 rounded bg-slate-100 dark:bg-slate-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 text-slate-400 hover:text-emerald-500 transition-colors"
+                          <button
+                            type="button"
+                            onClick={(e) =>
+                              handleQuickStockUpdate(
+                                e,
+                                comp.id,
+                                comp.quantity_available,
+                                1
+                              )
+                            }
+                            aria-label="Increase stock by 1"
+                            className="flex size-6 items-center justify-center rounded-full border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-white/5 text-slate-500 hover:border-emerald-500/40 hover:bg-emerald-500/15 hover:text-emerald-500 transition-colors cursor-pointer"
                           >
                             <Plus className="w-3 h-3" />
                           </button>
                         </div>
                       </div>
-                      <div className="flex items-center gap-2">
+
+                      <div>
                         {comp.price != null && Number(comp.price) > 0 ? (
-                          <span className="text-[11px] font-mono font-bold text-emerald-600 dark:text-emerald-400" title={`Unit price: ${Number(comp.price).toFixed(4)} €`}>
-                            {Number(comp.price).toFixed(2)} €
-                          </span>
+                          <TechBadge
+                            tone="emerald"
+                            mono
+                            title={`Unit price: ${Number(comp.price).toFixed(4)} €`}
+                          >
+                            {Number(comp.price) < 0.1
+                              ? Number(comp.price).toFixed(3)
+                              : Number(comp.price).toFixed(2)}{" "}
+                            €
+                          </TechBadge>
                         ) : (
-                          <span className="text-[10px] text-slate-400 italic">No price</span>
+                          <span className="text-[10px] font-mono text-slate-400">
+                            — €
+                          </span>
                         )}
-                        <span className="text-[10px] font-mono text-slate-400">#{comp.id}</span>
                       </div>
                     </div>
                   </div>
                 </Link>
-              </div>
+              </CardSpotlight>
             );
           })
         )}
 
-        {/* Add Card - Only show when not searching */}
-        {!searchQuery && (
-          <Link to="/inventory/add" className="group border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-xl flex flex-col items-center justify-center p-8 hover:border-primary hover:bg-primary/5 transition-all cursor-pointer shadow-sm min-h-[280px]">
-            <div className="size-12 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center mb-4 group-hover:bg-primary/20 group-hover:text-primary transition-colors">
-              <Plus className="w-6 h-6" />
+        {/* Quick Add Card */}
+        {!searchQuery && !isLoading && (
+          <Link
+            to="/inventory/add"
+            className="group rounded-2xl border border-dashed border-slate-300 dark:border-white/15 bg-white/40 dark:bg-white/[0.02] flex flex-col items-center justify-center p-8 hover:border-cyan-400 hover:bg-cyan-500/[0.05] transition-all cursor-pointer min-h-[260px]"
+          >
+            <div className="size-12 rounded-full bg-gradient-to-br from-cyan-500/15 to-indigo-500/15 border border-cyan-500/30 flex items-center justify-center mb-3 text-cyan-500 group-hover:scale-110 transition-transform">
+              <Plus className="w-5 h-5" />
             </div>
-            <p className="text-sm font-bold text-slate-500 group-hover:text-primary">Add Component</p>
+            <p className="text-sm font-bold text-slate-600 dark:text-slate-300 group-hover:text-cyan-400 transition-colors">
+              Add Component
+            </p>
+            <p className="text-xs text-slate-400 mt-1 font-mono">LCSC / AI / Manual</p>
           </Link>
         )}
       </div>
 
-      {/* Pagination */}
-      <div className="mt-12 flex flex-wrap items-center justify-center gap-2">
-        <button
-          disabled={currentPage === 1}
-          onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-          className="px-3 sm:px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-800 text-sm font-bold disabled:opacity-50 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors flex items-center gap-1 sm:gap-2"
-        >
-          <ChevronLeft className="w-4 h-4" /> <span className="hidden sm:inline">Previous</span>
-        </button>
-        <div className="flex flex-wrap items-center justify-center gap-1">
-          {totalPages > 0 ? Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
-            let pageNum = currentPage;
-            if (currentPage <= 3) pageNum = i + 1;
-            else if (currentPage >= totalPages - 2) pageNum = totalPages - 4 + i;
-            else pageNum = currentPage - 2 + i;
-            
-            if (pageNum < 1 || pageNum > totalPages) return null;
+      {/* Bottom Pagination Pills */}
+      {totalPages > 1 && (
+        <div className="mt-10 flex flex-wrap items-center justify-center gap-2">
+          <GradientPillButton
+            variant="secondary"
+            size="sm"
+            disabled={currentPage === 1}
+            onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
+          >
+            <ChevronLeft className="w-4 h-4" />
+            <span className="hidden sm:inline">Previous</span>
+          </GradientPillButton>
 
-            return (
-              <button
-                key={pageNum}
-                onClick={() => setCurrentPage(pageNum)}
-                className={`size-10 rounded-lg flex items-center justify-center text-sm font-bold transition-all ${currentPage === pageNum ? 'bg-primary text-white shadow-lg shadow-primary/20' : 'hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800'}`}
-              >
-                {pageNum}
-              </button>
-            );
-          }) : (
-            <button
-              disabled
-              className="size-10 rounded-lg flex items-center justify-center text-sm font-bold bg-primary text-white shadow-lg shadow-primary/20"
-            >
-              1
-            </button>
-          )}
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
+              let pageNum = currentPage;
+              if (currentPage <= 3) pageNum = i + 1;
+              else if (currentPage >= totalPages - 2) pageNum = totalPages - 4 + i;
+              else pageNum = currentPage - 2 + i;
+
+              if (pageNum < 1 || pageNum > totalPages) return null;
+
+              const active = currentPage === pageNum;
+              return (
+                <button
+                  key={pageNum}
+                  type="button"
+                  onClick={() => setCurrentPage(pageNum)}
+                  className={cn(
+                    "size-9 rounded-full flex items-center justify-center text-xs font-mono font-bold transition-all cursor-pointer",
+                    active
+                      ? "bg-gradient-to-r from-cyan-500 to-indigo-600 text-white shadow-[0_6px_18px_-4px_rgba(14,165,233,0.6),inset_0_1px_0_0_rgba(255,255,255,0.4)]"
+                      : "border border-slate-200 dark:border-white/10 bg-white/80 dark:bg-white/[0.03] hover:border-cyan-500/40"
+                  )}
+                >
+                  {pageNum}
+                </button>
+              );
+            })}
+          </div>
+
+          <GradientPillButton
+            variant="secondary"
+            size="sm"
+            disabled={currentPage === totalPages || totalPages === 0}
+            onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
+          >
+            <span className="hidden sm:inline">Next</span>
+            <ChevronRight className="w-4 h-4" />
+          </GradientPillButton>
         </div>
-        <button
-          disabled={currentPage === totalPages || totalPages === 0}
-          onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-          className="px-3 sm:px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-800 text-sm font-bold disabled:opacity-50 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors flex items-center gap-1 sm:gap-2"
-        >
-          <span className="hidden sm:inline">Next</span> <ChevronRight className="w-4 h-4" />
-        </button>
-      </div>
+      )}
 
       {/* Bulk Delete Confirmation Modal */}
-      <AnimatePresence>
-        {showBulkDeleteModal && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => !isBulkUpdating && setShowBulkDeleteModal(false)}
-              className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm"
-            />
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="relative w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden"
-            >
-              <div className="p-6">
-                <div className="size-12 rounded-full bg-red-100 dark:bg-red-900/30 flex items-center justify-center mb-4">
-                  <Trash2 className="w-6 h-6 text-red-600 dark:text-red-400" />
-                </div>
-                <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-2">Confirm Bulk Deletion</h3>
-                <p className="text-slate-500 dark:text-slate-400 mb-6">
-                  Are you sure you want to delete <span className="font-bold text-red-500">{selectedItems.length}</span> components? This action cannot be undone.
-                </p>
-                <div className="flex gap-3">
-                  <button
-                    disabled={isBulkUpdating}
-                    onClick={() => setShowBulkDeleteModal(false)}
-                    className="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    disabled={isBulkUpdating}
-                    onClick={confirmBulkDelete}
-                    className="flex-1 px-4 py-2.5 rounded-xl bg-red-600 text-white font-bold hover:bg-red-700 transition-colors shadow-lg shadow-red-600/20 flex items-center justify-center gap-2 disabled:opacity-50"
-                  >
-                    {isBulkUpdating ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" /> Deleting...
-                      </>
-                    ) : (
-                      "Delete Items"
-                    )}
-                  </button>
-                </div>
-              </div>
-            </motion.div>
+      <AnimatedModal
+        isOpen={showBulkDeleteModal}
+        onClose={() => !isBulkUpdating && setShowBulkDeleteModal(false)}
+        showCloseButton={!isBulkUpdating}
+      >
+        <div className="p-6">
+          <div className="size-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center mb-4 text-rose-500">
+            <Trash2 className="w-6 h-6" />
           </div>
-        )}
-      </AnimatePresence>
+          <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-2">
+            Confirm Bulk Deletion
+          </h3>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">
+            Delete{" "}
+            <span className="font-mono font-bold text-rose-500">
+              {selectedItems.length}
+            </span>{" "}
+            selected component(s)? This action cannot be undone.
+          </p>
+          <div className="flex justify-end gap-2.5">
+            <GradientPillButton
+              variant="secondary"
+              disabled={isBulkUpdating}
+              onClick={() => setShowBulkDeleteModal(false)}
+            >
+              Cancel
+            </GradientPillButton>
+            <GradientPillButton
+              variant="danger"
+              disabled={isBulkUpdating}
+              onClick={confirmBulkDelete}
+            >
+              {isBulkUpdating ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Deleting...</span>
+                </>
+              ) : (
+                <>
+                  <Trash2 className="w-4 h-4" />
+                  <span>Delete Items</span>
+                </>
+              )}
+            </GradientPillButton>
+          </div>
+        </div>
+      </AnimatedModal>
 
-      {/* Barcode Scanner Modal */}
+      {/* Camera Barcode Scanner Modal */}
       {showScanner && (
-        <BarcodeScanner 
+        <BarcodeScanner
           onScan={(decodedText) => {
-            setSearchParams(prev => {
+            setSearchParams((prev) => {
               prev.set("q", decodedText);
               return prev;
             });
@@ -904,32 +1252,45 @@ export function Inventory() {
           onClose={() => setShowScanner(false)}
         />
       )}
-      {/* Bulk Actions Bar */}
-      {selectedItems.length > 0 && (
-        <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-6 py-4 rounded-2xl shadow-2xl flex items-center gap-6 animate-in slide-in-from-bottom-8 duration-300 border border-slate-800">
-          <div className="flex items-center gap-3 pr-6 border-r border-slate-700">
-            <div className="size-8 bg-primary rounded-lg flex items-center justify-center font-bold">
-              {selectedItems.length}
+
+      {/* Floating Bulk Actions Pill Dock */}
+      <AnimatePresence>
+        {selectedItems.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 24, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.95 }}
+            className="fixed bottom-20 md:bottom-7 left-1/2 -translate-x-1/2 z-50 rounded-full border border-white/15 bg-slate-950/95 text-white px-5 py-2.5 shadow-[0_20px_50px_-10px_rgba(0,0,0,0.8)] backdrop-blur-2xl flex items-center gap-5"
+          >
+            <div className="flex items-center gap-2.5 pr-4 border-r border-white/15">
+              <span className="flex size-7 items-center justify-center rounded-full bg-gradient-to-r from-cyan-500 to-indigo-600 font-mono text-xs font-bold">
+                {selectedItems.length}
+              </span>
+              <span className="text-xs font-semibold whitespace-nowrap">
+                Selected
+              </span>
             </div>
-            <span className="text-sm font-bold">Items Selected</span>
-          </div>
-          <div className="flex items-center gap-4">
-            <button 
-              onClick={() => setSelectedItems([])}
-              className="text-sm font-bold text-slate-400 hover:text-white transition-colors"
-            >
-              Deselect All
-            </button>
-            <button 
-              onClick={handleBulkDelete}
-              disabled={isBulkUpdating}
-              className="flex items-center gap-2 px-4 py-2 rounded-lg bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white font-bold text-sm transition-all disabled:opacity-50"
-            >
-              <Trash2 className="w-4 h-4" /> Delete
-            </button>
-          </div>
-        </div>
-      )}
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setSelectedItems([])}
+                className="text-xs font-semibold text-slate-400 hover:text-white transition-colors cursor-pointer"
+              >
+                Clear
+              </button>
+              <GradientPillButton
+                variant="danger"
+                size="sm"
+                disabled={isBulkUpdating}
+                onClick={() => setShowBulkDeleteModal(true)}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete</span>
+              </GradientPillButton>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Batch Auto Pricing Modal */}
       <BatchAutoPricingModal

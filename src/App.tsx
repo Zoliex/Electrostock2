@@ -5,9 +5,11 @@
 
 import { BrowserRouter as Router, Routes, Route, useNavigate, useLocation } from "react-router-dom";
 import { Toaster } from "sonner";
-import { Header } from "./components/Header";
-import { Footer } from "./components/Footer";
 import ScrollToTop from "./components/ScrollToTop";
+import { AppShell } from "./components/AppShell";
+import { AmbientBackground } from "./components/ui/grid-and-dot-background";
+import { CardSpotlight } from "./components/ui/card-spotlight";
+import { GradientPillButton } from "./components/ui/gradient-pill-button";
 import { Dashboard } from "./pages/Dashboard";
 import { Inventory } from "./pages/Inventory";
 import { ComponentDetails } from "./pages/ComponentDetails";
@@ -29,9 +31,9 @@ function AppContent() {
     const handleBackendError = () => {
       setIsBackendDown(true);
     };
-    
-    window.addEventListener('directus-error', handleBackendError);
-    return () => window.removeEventListener('directus-error', handleBackendError);
+
+    window.addEventListener("directus-error", handleBackendError);
+    return () => window.removeEventListener("directus-error", handleBackendError);
   }, []);
 
   useEffect(() => {
@@ -46,10 +48,11 @@ function AppContent() {
     else if (path.startsWith("/boxes")) pageName = "Boxes";
     else if (path.startsWith("/barcodes")) pageName = "Batch Barcodes";
     else if (path.startsWith("/settings")) pageName = "Settings";
-    
+
     document.title = `ElectroStock - ${pageName}`;
   }, [location]);
 
+  // Global USB Hardware Barcode Scanner Listener (<100ms inter-keystroke detection)
   useEffect(() => {
     let buffer = "";
     let lastKeyTime = Date.now();
@@ -58,8 +61,6 @@ function AppContent() {
       const currentTime = Date.now();
       const char = e.key;
 
-      // If time between keystrokes is too long, reset buffer (manual typing)
-      // Barcode scanners usually send chars within 20-50ms
       if (currentTime - lastKeyTime > 100) {
         buffer = "";
       }
@@ -67,17 +68,17 @@ function AppContent() {
       lastKeyTime = currentTime;
 
       if (char === "Enter") {
-        // If buffer has content and was typed fast (implied by not being reset)
         if (buffer.length > 2) {
-          // Check if user is NOT focusing on an input
           const activeTag = document.activeElement?.tagName;
           const isAddOrEditPage =
-            window.location.pathname.includes('/inventory/add') ||
-            window.location.pathname.includes('/inventory/edit') ||
-            window.location.pathname.includes('/remote-scan');
-          
+            window.location.pathname.includes("/inventory/add") ||
+            window.location.pathname.includes("/inventory/edit") ||
+            window.location.pathname.includes("/remote-scan");
+
           if (activeTag !== "INPUT" && activeTag !== "TEXTAREA" && !isAddOrEditPage) {
-            const sessionMatch = buffer.match(/[?&]session=([A-Za-z0-9_-]+)/i) || buffer.match(/^SESSION:([A-Za-z0-9_-]+)$/i);
+            const sessionMatch =
+              buffer.match(/[?&]session=([A-Za-z0-9_-]+)/i) ||
+              buffer.match(/^SESSION:([A-Za-z0-9_-]+)$/i);
             if (buffer.includes("/remote-scan") || sessionMatch) {
               const sid = sessionMatch ? sessionMatch[1].toUpperCase() : "AUTO";
               navigate(`/remote-scan?session=${encodeURIComponent(sid)}`);
@@ -88,7 +89,6 @@ function AppContent() {
         }
         buffer = "";
       } else if (char.length === 1) {
-        // Only append printable characters
         buffer += char;
       }
     };
@@ -108,28 +108,46 @@ function AppContent() {
 
   if (isBackendDown) {
     return (
-      <div className="relative flex h-auto min-h-screen w-full flex-col items-center justify-center bg-background-light dark:bg-background-dark text-slate-900 dark:text-slate-100 font-display p-6 text-center">
-        <ServerCrash className="w-20 h-20 text-red-500 mb-6" />
-        <h1 className="text-4xl font-black mb-4">Backend Inaccessible</h1>
-        <p className="text-lg text-slate-500 dark:text-slate-400 max-w-md mb-8">
-          L'application n'arrive pas à se connecter au serveur Directus. Veuillez vérifier que la base de données est bien en ligne.
-        </p>
-        <button 
-          onClick={() => window.location.reload()} 
-          className="flex items-center gap-2 px-8 py-4 bg-primary text-white font-bold rounded-xl hover:brightness-110 transition-all shadow-lg shadow-primary/20"
-        >
-          <RefreshCw className="w-5 h-5" /> Réessayer
-        </button>
-      </div>
+      <AmbientBackground variant="dots">
+        <div className="flex flex-1 items-center justify-center p-6">
+          <CardSpotlight
+            spotlightColor="rgba(239, 68, 68, 0.2)"
+            className="max-w-md w-full p-8 text-center"
+          >
+            <div className="mx-auto mb-6 flex size-16 items-center justify-center rounded-2xl border border-rose-500/30 bg-rose-500/15 text-rose-500">
+              <ServerCrash className="w-8 h-8" />
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight mb-3">
+              Backend Inaccessible
+            </h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400 mb-7 leading-relaxed">
+              L'application n'arrive pas à joindre le serveur Directus. Vérifiez que la base de données est bien en ligne.
+            </p>
+            <GradientPillButton
+              variant="danger"
+              size="lg"
+              onClick={() => window.location.reload()}
+              className="w-full"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>Réessayer la connexion</span>
+            </GradientPillButton>
+          </CardSpotlight>
+        </div>
+      </AmbientBackground>
     );
   }
 
   return (
-    <div className="relative flex h-auto min-h-screen w-full flex-col overflow-x-hidden bg-background-light dark:bg-background-dark text-slate-900 dark:text-slate-100 font-display transition-colors duration-300">
+    <>
       <ScrollToTop />
-      <Toaster position="top-right" richColors offset="80px" toastOptions={{ className: 'mt-16 sm:mt-0' }} />
-      <Header />
-      <main className="flex-1 pt-[72px]">
+      <Toaster
+        position="top-right"
+        richColors
+        offset="76px"
+        toastOptions={{ className: "font-sans" }}
+      />
+      <AppShell>
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/inventory" element={<Inventory />} />
@@ -142,9 +160,8 @@ function AppContent() {
           <Route path="/settings" element={<Settings />} />
           <Route path="/remote-scan" element={<RemoteScanner />} />
         </Routes>
-      </main>
-      <Footer />
-    </div>
+      </AppShell>
+    </>
   );
 }
 

@@ -65,13 +65,13 @@ async function getOrCreateSslCert() {
   try {
     const netAddrs = getLocalNetworkAddresses();
     const altNames = [
-      { type: 2, value: 'localhost' },
-      { type: 7, ip: '127.0.0.1' },
-      ...netAddrs.map((a) => ({ type: 7, ip: a.ip }))
+      { type: 2 as const, value: 'localhost' },
+      { type: 7 as const, ip: '127.0.0.1' },
+      ...netAddrs.map((a) => ({ type: 7 as const, ip: a.ip }))
     ];
     const pems = await selfsigned.generate(
       [{ name: 'commonName', value: 'ElectroStock Local' }],
-      { days: 365, extensions: [{ name: 'subjectAltName', altNames }] }
+      { days: 365, extensions: [{ name: 'subjectAltName', altNames }] } as any
     );
     try {
       fs.writeFileSync(CERT_FILE, JSON.stringify({ cert: pems.cert, private: pems.private }), 'utf-8');

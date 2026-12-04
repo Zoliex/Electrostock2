@@ -62,6 +62,13 @@ import { StepSpecs } from "../components/add-component/StepSpecs";
 import { StepInventory } from "../components/add-component/StepInventory";
 import { DatasheetSearchModal } from "../components/add-component/DatasheetSearchModal";
 import { LcscOrderImportModal } from "../components/add-component/LcscOrderImportModal";
+import { BackgroundGradient } from "../components/ui/background-gradient";
+import { CardSpotlight } from "../components/ui/card-spotlight";
+import { GradientPillButton } from "../components/ui/gradient-pill-button";
+import { Input, Textarea } from "../components/ui/input";
+import { Label, LabelInputContainer } from "../components/ui/label";
+import { AnimatedModal } from "../components/ui/animated-modal";
+import { TechBadge } from "../components/ui/tech-badge";
 
 const DRAFT_STORAGE_KEY = "electrostock_add_component_draft_v1";
 
@@ -1454,198 +1461,213 @@ export function AddComponent() {
 
   return (
     <>
-      <main className="flex flex-1 justify-center py-6 sm:py-8 px-4 sm:px-6 lg:px-24 pb-28">
-        <div className="layout-content-container flex flex-col max-w-[1020px] flex-1 space-y-6">
+      <main className="flex flex-1 justify-center py-6 sm:py-8 px-4 sm:px-6 lg:px-12 pb-28">
+        <div className="layout-content-container flex flex-col max-w-[1060px] flex-1 space-y-6">
           {/* Page Header */}
           <div className="flex flex-wrap justify-between items-center gap-3">
             <div className="flex flex-col gap-1 min-w-0">
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-3">
                 <h1 className="text-slate-900 dark:text-white text-2xl sm:text-3xl font-extrabold tracking-tight">
-                  {isEditMode ? "Edit Component" : isCloneMode ? "Clone Component" : "Add Component"}
+                  {isEditMode
+                    ? "Edit Component"
+                    : isCloneMode
+                    ? "Clone Component"
+                    : "Add Component"}
                 </h1>
+                <TechBadge tone="cyan" mono>
+                  STEP {currentStep}/3
+                </TechBadge>
               </div>
-              <p className="text-slate-500 dark:text-slate-400 text-xs sm:text-base">
+              <p className="text-slate-500 dark:text-slate-400 text-xs sm:text-sm">
                 {isEditMode
-                  ? "Update the technical and logistical specifications."
-                  : "Complete the 3-step wizard to register a component in your inventory."}
+                  ? "Update technical specifications, datasheet assets, and storage telemetry."
+                  : "Register a component via LCSC catalog lookup, Gemini AI, or procedural generators."}
               </p>
             </div>
 
             {!savedSuccessState && (
               <div className="flex items-center gap-2 shrink-0">
                 {!isEditMode && !isCloneMode && (
-                  <button
-                    type="button"
+                  <GradientPillButton
+                    variant="secondary"
+                    size="sm"
                     onClick={handleClearDraft}
-                    className="flex items-center gap-1.5 h-9 sm:h-10 px-3 sm:px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
                     title="Reset all fields"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>Reset</span>
-                  </button>
+                  </GradientPillButton>
                 )}
-                <button
-                  type="button"
+                <GradientPillButton
+                  variant="secondary"
+                  size="sm"
                   onClick={() => setShowCancelModal(true)}
-                  className="flex items-center justify-center rounded-xl h-9 sm:h-10 px-3.5 sm:px-4 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
                 >
                   Cancel
-                </button>
+                </GradientPillButton>
               </div>
             )}
           </div>
 
-          {/* Explicit Optimistic Success Confirmation State */}
+          {/* Optimistic Success Confirmation Card */}
           {savedSuccessState ? (
-            <section className="bg-white dark:bg-slate-900 border border-emerald-500/30 rounded-2xl p-8 sm:p-10 shadow-xl text-center space-y-6 animate-in fade-in zoom-in-95 duration-300 my-4">
-              <div className="w-16 h-16 rounded-2xl bg-emerald-500/10 text-emerald-500 flex items-center justify-center mx-auto shadow-inner">
-                <CheckCircle2 className="w-10 h-10" />
+            <BackgroundGradient className="p-8 sm:p-10 text-center space-y-6 my-4">
+              <div className="size-16 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-9 h-9" />
               </div>
 
               <div className="space-y-1.5">
                 <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
-                  {isEditMode ? "Component Updated Successfully!" : "Component Added to Inventory!"}
+                  {isEditMode
+                    ? "Component Updated Successfully!"
+                    : "Component Added to Inventory!"}
                 </h2>
                 <p className="text-sm text-slate-500 dark:text-slate-400">
                   {savedSuccessState.count > 1
                     ? `${savedSuccessState.count} batch variants of "${savedSuccessState.name}" have been registered.`
-                    : `"${savedSuccessState.name}" is now stored and indexed in your inventory.`}
+                    : `"${savedSuccessState.name}" is now stored and indexed in Directus.`}
                 </p>
               </div>
 
-              <div className="max-w-lg mx-auto grid grid-cols-2 sm:grid-cols-4 gap-3 text-left p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 text-xs">
+              <div className="max-w-xl mx-auto grid grid-cols-2 sm:grid-cols-4 gap-3 text-left p-4 rounded-2xl bg-slate-50 dark:bg-[#080d1a] border border-slate-200 dark:border-white/10 text-xs">
                 <div>
-                  <span className="text-slate-400 block font-semibold uppercase text-[10px]">Category</span>
-                  <span className="font-bold text-slate-800 dark:text-slate-200 truncate block">
+                  <span className="text-slate-400 block font-semibold uppercase text-[10px]">
+                    Category
+                  </span>
+                  <span className="font-bold text-slate-800 dark:text-slate-200 truncate block mt-0.5">
                     {savedSuccessState.categoryLabel}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-400 block font-semibold uppercase text-[10px]">Package</span>
-                  <span className="font-mono font-bold text-slate-800 dark:text-slate-200 truncate block">
+                  <span className="text-slate-400 block font-semibold uppercase text-[10px]">
+                    Package
+                  </span>
+                  <span className="font-mono font-bold text-cyan-600 dark:text-cyan-300 truncate block mt-0.5">
                     {savedSuccessState.packageLabel}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-400 block font-semibold uppercase text-[10px]">Location</span>
-                  <span className="font-bold text-slate-800 dark:text-slate-200 truncate block">
+                  <span className="text-slate-400 block font-semibold uppercase text-[10px]">
+                    Location
+                  </span>
+                  <span className="font-mono font-bold text-slate-800 dark:text-slate-200 truncate block mt-0.5">
                     {savedSuccessState.locationLabel}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-400 block font-semibold uppercase text-[10px]">Datasheet</span>
-                  <span className="font-bold text-emerald-600 dark:text-emerald-400 block">
+                  <span className="text-slate-400 block font-semibold uppercase text-[10px]">
+                    Datasheet
+                  </span>
+                  <span className="font-mono font-bold text-emerald-500 block mt-0.5">
                     {savedSuccessState.hasDatasheet ? "Attached" : "None"}
                   </span>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-                <button
-                  type="button"
+                <GradientPillButton
+                  variant="primary"
+                  size="md"
                   onClick={handleClearDraft}
-                  className="px-5 py-2.5 rounded-xl bg-primary text-white text-sm font-bold shadow-lg shadow-primary/20 hover:brightness-110 transition-all flex items-center gap-2 cursor-pointer"
                 >
                   <PlusCircle className="w-4 h-4" />
                   <span>Add Another Component</span>
-                </button>
+                </GradientPillButton>
                 {savedSuccessState.componentId && savedSuccessState.count === 1 && (
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/inventory/${savedSuccessState.componentId}`)}
-                    className="px-5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors flex items-center gap-2 cursor-pointer"
+                  <GradientPillButton
+                    variant="secondary"
+                    size="md"
+                    onClick={() =>
+                      navigate(`/inventory/${savedSuccessState.componentId}`)
+                    }
                   >
-                    <ExternalLink className="w-4 h-4" />
+                    <ExternalLink className="w-4 h-4 text-cyan-500" />
                     <span>View Component Details</span>
-                  </button>
+                  </GradientPillButton>
                 )}
-                <button
-                  type="button"
+                <GradientPillButton
+                  variant="secondary"
+                  size="md"
                   onClick={() => navigate("/inventory")}
-                  className="px-5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   Go to Inventory
-                </button>
+                </GradientPillButton>
               </div>
-            </section>
+            </BackgroundGradient>
           ) : (
             <>
-              {/* Stepper Progress Bar */}
-              <nav
-                aria-label="Component Entry Progress"
-                className="bg-white dark:bg-slate-900/60 p-3 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm"
-              >
-                <div className="grid grid-cols-3 gap-2 sm:gap-4 relative">
-                  {STEPS.map((step) => {
-                    const Icon = step.icon;
-                    const isActive = currentStep === step.id;
-                    const isCompleted = currentStep > step.id;
+              {/* Aceternity Stepper Progress Bar */}
+              <CardSpotlight className="p-3 sm:p-4">
+                <nav aria-label="Component Entry Progress">
+                  <div className="grid grid-cols-3 gap-2 sm:gap-3.5 relative">
+                    {STEPS.map((step) => {
+                      const Icon = step.icon;
+                      const isActive = currentStep === step.id;
+                      const isCompleted = currentStep > step.id;
 
-                    return (
-                      <button
-                        key={step.id}
-                        type="button"
-                        onClick={() => handleStepClick(step.id)}
-                        className={`group flex flex-col sm:flex-row items-center sm:items-center gap-1.5 sm:gap-3 p-2 sm:p-3 rounded-xl border text-center sm:text-left transition-all cursor-pointer ${
-                          isActive
-                            ? "border-primary bg-primary/5 dark:bg-primary/10 shadow-sm"
-                            : isCompleted
-                            ? "border-emerald-500/30 bg-emerald-500/5 hover:border-emerald-500/60"
-                            : "border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 hover:border-slate-300 dark:hover:border-slate-700"
-                        }`}
-                      >
-                        <div
-                          className={`w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl flex items-center justify-center font-bold text-xs sm:text-sm shrink-0 transition-colors ${
+                      return (
+                        <button
+                          key={step.id}
+                          type="button"
+                          onClick={() => handleStepClick(step.id)}
+                          className={`group flex flex-col sm:flex-row items-center gap-2 sm:gap-3 p-2.5 sm:p-3 rounded-xl border text-center sm:text-left transition-all cursor-pointer ${
                             isActive
-                              ? "bg-primary text-white shadow-md shadow-primary/25"
+                              ? "border-cyan-400/50 bg-gradient-to-r from-cyan-500/15 via-sky-500/10 to-indigo-500/10 shadow-sm"
                               : isCompleted
-                              ? "bg-emerald-500 text-white"
-                              : "bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
+                              ? "border-emerald-500/30 bg-emerald-500/8 hover:border-emerald-400/60"
+                              : "border-slate-200/80 dark:border-white/8 bg-slate-50/60 dark:bg-white/[0.02] hover:border-cyan-400/30"
                           }`}
                         >
-                          {isCompleted ? <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
-                        </div>
-                        <div className="min-w-0 flex-1 w-full">
-                          <span
-                            className={`block text-[9px] sm:text-[10px] font-black uppercase tracking-wider whitespace-nowrap ${
+                          <div
+                            className={`size-8 sm:size-9 rounded-full flex items-center justify-center font-mono font-bold text-xs shrink-0 transition-all ${
                               isActive
-                                ? "text-primary"
+                                ? "bg-gradient-to-br from-cyan-500 to-indigo-600 text-white shadow-[0_6px_16px_-3px_rgba(14,165,233,0.6)]"
                                 : isCompleted
-                                ? "text-emerald-600 dark:text-emerald-400"
-                                : "text-slate-400"
+                                ? "bg-emerald-500 text-white"
+                                : "bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-300"
                             }`}
                           >
-                            Step {step.id}
-                          </span>
-                          <p
-                            className={`text-[11px] sm:text-sm font-bold truncate ${
-                              isActive
-                                ? "text-slate-900 dark:text-white"
-                                : "text-slate-700 dark:text-slate-300"
-                            }`}
-                          >
-                            <span className="hidden sm:inline">{step.title}</span>
-                            <span className="sm:hidden">{step.shortTitle}</span>
-                          </p>
-                          <p className="hidden md:block text-[11px] text-slate-400 truncate">
-                            {step.subtitle}
-                          </p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                            {isCompleted ? (
+                              <Check className="w-4 h-4" />
+                            ) : (
+                              <Icon className="w-4 h-4" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1 w-full">
+                            <p
+                              className={`text-[11px] sm:text-sm font-bold truncate ${
+                                isActive
+                                  ? "text-slate-900 dark:text-white"
+                                  : "text-slate-600 dark:text-slate-300"
+                              }`}
+                            >
+                              <span className="hidden sm:inline">
+                                {step.title}
+                              </span>
+                              <span className="sm:hidden">{step.shortTitle}</span>
+                            </p>
+                            <p className="hidden md:block text-[11px] text-slate-400 truncate">
+                              {step.subtitle}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
 
-                {/* Progress Indicator Line */}
-                <div className="mt-3 w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-primary transition-all duration-300 rounded-full"
-                    style={{ width: `${(currentStep / STEPS.length) * 100}%` }}
-                  />
-                </div>
-              </nav>
+                  {/* Gradient Progress Line */}
+                  <div className="mt-3 w-full h-1 bg-slate-200/80 dark:bg-white/10 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-cyan-400 via-sky-500 to-indigo-500 transition-all duration-300 rounded-full"
+                      style={{
+                        width: `${(currentStep / STEPS.length) * 100}%`,
+                      }}
+                    />
+                  </div>
+                </nav>
+              </CardSpotlight>
 
-              {/* Step 1: Identification & Basics */}
+              {/* Step 1 */}
               {currentStep === 1 && (
                 <StepBasics
                   formData={formData}
@@ -1672,7 +1694,7 @@ export function AddComponent() {
                 />
               )}
 
-              {/* Step 2: Specs & Datasheet */}
+              {/* Step 2 */}
               {currentStep === 2 && (
                 <StepSpecs
                   formData={formData}
@@ -1707,13 +1729,15 @@ export function AddComponent() {
                   enableAiSuggestions={settings.enableAiSuggestions}
                   onAutoFillAssets={handleAutoFillAssets}
                   onOpenDatasheetSearch={() => setShowDatasheetSearchModal(true)}
-                  onOpenImageSearch={(type, query) => setShowImageSearchModal({ type, query })}
+                  onOpenImageSearch={(type, query) =>
+                    setShowImageSearchModal({ type, query })
+                  }
                   onAiFill={handleAiFill}
                   errors={stepErrors}
                 />
               )}
 
-              {/* Step 3: Inventory & Storage Location */}
+              {/* Step 3 */}
               {currentStep === 3 && (
                 <StepInventory
                   formData={formData}
@@ -1721,7 +1745,7 @@ export function AddComponent() {
                   onAdjustQuantity={(delta) =>
                     setFormData((prev) => ({
                       ...prev,
-                      quantity: Math.max(0, Number(prev.quantity || 0) + delta)
+                      quantity: Math.max(0, Number(prev.quantity || 0) + delta),
                     }))
                   }
                   locations={locations}
@@ -1753,23 +1777,23 @@ export function AddComponent() {
         </div>
       </main>
 
-      {/* Sticky Bottom Wizard Navigation Bar */}
+      {/* Sticky Bottom Wizard Navigation Pill Bar */}
       {!savedSuccessState && (
-        <div className="fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-4 sm:px-8 py-3.5 shadow-lg">
-          <div className="max-w-[1020px] mx-auto flex items-center justify-between gap-4">
+        <div className="fixed bottom-0 inset-x-0 z-40 bg-white/85 dark:bg-[#080d1a]/85 backdrop-blur-2xl border-t border-slate-200/80 dark:border-white/10 px-4 sm:px-8 py-3.5 shadow-[0_-10px_30px_-10px_rgba(0,0,0,0.4)]">
+          <div className="max-w-[1060px] mx-auto flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               {currentStep > 1 ? (
-                <button
-                  type="button"
+                <GradientPillButton
+                  variant="secondary"
+                  size="md"
                   onClick={handlePrevStep}
-                  className="flex items-center gap-2 h-11 px-5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
                 >
                   <ArrowLeft className="w-4 h-4" />
                   <span>Back</span>
-                </button>
+                </GradientPillButton>
               ) : (
-                <span className="text-xs font-medium text-slate-400 hidden sm:inline">
-                  Step 1 of 3 — Identification & Basics
+                <span className="text-xs font-mono text-slate-400 hidden sm:inline">
+                  Step 1/3 • Identification & Basics
                 </span>
               )}
             </div>
@@ -1777,33 +1801,37 @@ export function AddComponent() {
             <div className="flex items-center gap-3">
               {uploadProgress && (
                 <div className="hidden sm:flex flex-col items-end gap-1 mr-2">
-                  <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    Uploading {uploadProgress.current} / {uploadProgress.total}
+                  <div className="text-[10px] font-mono font-bold text-cyan-400 uppercase tracking-wider">
+                    Uploading {uploadProgress.current}/{uploadProgress.total}
                   </div>
-                  <div className="w-28 h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                  <div className="w-28 h-1.5 bg-slate-200 dark:bg-white/10 rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-primary transition-all duration-300"
-                      style={{ width: `${(uploadProgress.current / uploadProgress.total) * 100}%` }}
+                      className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-300"
+                      style={{
+                        width: `${
+                          (uploadProgress.current / uploadProgress.total) * 100
+                        }%`,
+                      }}
                     />
                   </div>
                 </div>
               )}
 
               {currentStep < 3 ? (
-                <button
-                  type="button"
+                <GradientPillButton
+                  variant="primary"
+                  size="lg"
                   onClick={handleNextStep}
-                  className="flex items-center gap-2 h-11 px-6 rounded-xl bg-primary text-white text-sm font-bold shadow-lg shadow-primary/20 hover:brightness-110 transition-all cursor-pointer"
                 >
                   <span>Next: {STEPS[currentStep].shortTitle}</span>
                   <ArrowRight className="w-4 h-4" />
-                </button>
+                </GradientPillButton>
               ) : (
-                <button
-                  type="button"
+                <GradientPillButton
+                  variant="emerald"
+                  size="lg"
                   onClick={handleSave}
                   disabled={isSaving}
-                  className="flex items-center gap-2 h-11 px-6 rounded-xl bg-primary text-white text-sm font-bold shadow-lg shadow-primary/25 hover:brightness-110 transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
                   {isSaving ? (
                     <>
@@ -1813,10 +1841,12 @@ export function AddComponent() {
                   ) : (
                     <>
                       <Check className="w-4 h-4" />
-                      <span>{isEditMode ? "Update Component" : "Save Component"}</span>
+                      <span>
+                        {isEditMode ? "Update Component" : "Save Component"}
+                      </span>
                     </>
                   )}
-                </button>
+                </GradientPillButton>
               )}
             </div>
           </div>
@@ -1833,124 +1863,153 @@ export function AddComponent() {
       />
 
       {/* Cancel Confirmation Modal */}
-      {showCancelModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm px-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 max-w-sm w-full shadow-2xl animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center gap-3 mb-4 text-amber-500">
-              <div className="p-2 bg-amber-500/10 rounded-full">
-                <AlertTriangle className="w-6 h-6" />
-              </div>
-              <h3 className="text-xl font-bold text-slate-900 dark:text-white">Discard changes?</h3>
+      <AnimatedModal
+        isOpen={showCancelModal}
+        onClose={() => setShowCancelModal(false)}
+        showCloseButton
+        className="max-w-sm"
+      >
+        <div className="p-6">
+          <div className="flex items-center gap-3 mb-4 text-amber-500">
+            <div className="p-2.5 bg-amber-500/15 border border-amber-500/30 rounded-xl">
+              <AlertTriangle className="w-5 h-5" />
             </div>
-            <p className="text-slate-500 dark:text-slate-400 text-sm mb-6">
-              Are you sure you want to leave this page? You can keep your draft or discard it completely.
-            </p>
-            <div className="flex gap-3 justify-end">
-              <button
-                type="button"
-                onClick={() => setShowCancelModal(false)}
-                className="px-4 py-2 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-              >
-                Keep Editing
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  sessionStorage.removeItem(DRAFT_STORAGE_KEY);
-                  navigate("/inventory");
-                }}
-                className="px-4 py-2 rounded-xl text-sm font-semibold bg-red-500 text-white hover:bg-red-600 transition-colors shadow-lg shadow-red-500/20 cursor-pointer"
-              >
-                Discard
-              </button>
-            </div>
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+              Discard changes?
+            </h3>
+          </div>
+          <p className="text-slate-500 dark:text-slate-400 text-sm mb-6">
+            Leave the component wizard? You can continue editing or discard your uncommitted draft.
+          </p>
+          <div className="flex gap-2.5 justify-end">
+            <GradientPillButton
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowCancelModal(false)}
+            >
+              Keep Editing
+            </GradientPillButton>
+            <GradientPillButton
+              variant="danger"
+              size="sm"
+              onClick={() => {
+                sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+                navigate("/inventory");
+              }}
+            >
+              Discard
+            </GradientPillButton>
           </div>
         </div>
-      )}
+      </AnimatedModal>
 
       {/* LCSC AI Classification Prompt Modal */}
-      {lcscAiPromptData && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm px-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 max-w-md w-full shadow-2xl animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center gap-3 mb-4 text-primary">
-              <div className="p-2 bg-primary/10 rounded-full">
-                <Sparkles className="w-6 h-6" />
+      <AnimatedModal
+        isOpen={Boolean(lcscAiPromptData)}
+        onClose={() => setLcscAiPromptData(null)}
+        showCloseButton
+      >
+        {lcscAiPromptData && (
+          <div className="p-6">
+            <div className="flex items-center gap-3 mb-4 text-cyan-500">
+              <div className="p-2.5 bg-cyan-500/15 border border-cyan-500/30 rounded-xl">
+                <Sparkles className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-xl font-bold text-slate-900 dark:text-white">Classify with AI?</h3>
-                <p className="text-xs text-slate-500">Determine Keywords, Package & Category</p>
+                <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                  Classify with Gemini AI?
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Optimize Keywords, Footprint & Category
+                </p>
               </div>
             </div>
             <p className="text-slate-600 dark:text-slate-300 text-sm mb-4">
-              Would you like to use AI to determine the best <strong>Keywords</strong>,{" "}
+              Let AI refine the <strong>Keywords</strong>,{" "}
               <strong>Package</strong>, and <strong>Category</strong> for{" "}
-              <strong>{lcscAiPromptData.name}</strong>
-              {lcscAiPromptData.lcscPartNumber ? ` (${lcscAiPromptData.lcscPartNumber})` : ""}?
+              <strong className="font-mono">{lcscAiPromptData.name}</strong>
+              {lcscAiPromptData.lcscPartNumber
+                ? ` (${lcscAiPromptData.lcscPartNumber})`
+                : ""}
+              ?
             </p>
-            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-xs space-y-1.5 mb-6">
+            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#080d1a] text-xs space-y-1.5 mb-6">
               <div className="flex justify-between gap-2">
-                <span className="text-slate-500 font-semibold">Catalog Category:</span>
+                <span className="text-slate-500 font-semibold">
+                  Catalog Category:
+                </span>
                 <span className="text-slate-900 dark:text-white font-medium text-right">
                   {lcscAiPromptData.category}
-                  {lcscAiPromptData.subcategory ? ` - ${lcscAiPromptData.subcategory}` : ""}
+                  {lcscAiPromptData.subcategory
+                    ? ` › ${lcscAiPromptData.subcategory}`
+                    : ""}
                 </span>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-500 font-semibold">Catalog Footprint:</span>
-                <span className="text-slate-900 dark:text-white font-mono text-right">
+                <span className="text-slate-500 font-semibold">
+                  Catalog Footprint:
+                </span>
+                <span className="text-cyan-500 font-mono font-bold text-right">
                   {lcscAiPromptData.package}
                 </span>
               </div>
             </div>
-            <div className="flex gap-3 justify-end">
-              <button
-                type="button"
+            <div className="flex gap-2.5 justify-end">
+              <GradientPillButton
+                variant="secondary"
+                size="sm"
                 onClick={() => setLcscAiPromptData(null)}
-                className="px-4 py-2 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
               >
-                No, Skip AI
-              </button>
-              <button
-                type="button"
+                Skip AI
+              </GradientPillButton>
+              <GradientPillButton
+                variant="primary"
+                size="sm"
+                disabled={isAiFilling}
                 onClick={async () => {
                   const dataToClassify = lcscAiPromptData;
                   setLcscAiPromptData(null);
                   await runAiResearchAndApply({
                     componentName: dataToClassify.name,
                     lcscData: dataToClassify,
-                    onlyClassification: true
+                    onlyClassification: true,
                   });
                 }}
-                disabled={isAiFilling}
-                className="px-4 py-2 rounded-xl text-sm font-semibold bg-primary text-white hover:bg-primary/90 transition-colors shadow-lg shadow-primary/20 flex items-center gap-2 cursor-pointer"
               >
-                <Sparkles className="w-4 h-4" />
-                Yes, Use AI
-              </button>
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Classify with AI</span>
+              </GradientPillButton>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AnimatedModal>
 
       {/* AI Proposal Modal */}
-      {aiProposal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm px-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 max-w-md w-full shadow-2xl animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center gap-3 mb-4 text-primary">
-              <div className="p-2 bg-primary/10 rounded-full">
-                <Sparkles className="w-6 h-6" />
+      <AnimatedModal
+        isOpen={Boolean(aiProposal)}
+        onClose={() => !isCreatingProposal && setAiProposal(null)}
+        showCloseButton={!isCreatingProposal}
+      >
+        {aiProposal && (
+          <div className="p-6">
+            <div className="flex items-center gap-3 mb-4 text-cyan-500">
+              <div className="p-2.5 bg-cyan-500/15 border border-cyan-500/30 rounded-xl">
+                <Sparkles className="w-5 h-5" />
               </div>
-              <h3 className="text-xl font-bold text-slate-900 dark:text-white">AI Suggestions</h3>
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                AI Taxonomy Suggestions
+              </h3>
             </div>
-            <p className="text-slate-500 dark:text-slate-400 text-sm mb-6">
-              The AI suggested new options that don't exist in your database yet. You can review or edit them before creating:
+            <p className="text-slate-500 dark:text-slate-400 text-xs sm:text-sm mb-5">
+              Gemini proposed new taxonomy entries not yet in Directus. Review or edit before creating:
             </p>
 
             <div className="space-y-4 mb-6">
-              {(aiProposal.category !== undefined || aiProposal.subcategory !== undefined) && (
-                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 space-y-3">
+              {(aiProposal.category !== undefined ||
+                aiProposal.subcategory !== undefined) && (
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#080d1a] space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-primary uppercase tracking-wider">
+                    <span className="text-[11px] font-bold text-cyan-500 uppercase tracking-wider">
                       {aiProposal.isExistingCategoryName
                         ? "New Subcategory in Existing Category"
                         : "New Category & Subcategory"}
@@ -1960,85 +2019,86 @@ export function AddComponent() {
                       checked={aiProposal.createCategory !== false}
                       onChange={(e) =>
                         setAiProposal((prev) =>
-                          prev ? { ...prev, createCategory: e.target.checked } : null
+                          prev
+                            ? { ...prev, createCategory: e.target.checked }
+                            : null
                         )
                       }
-                      className="w-4 h-4 text-primary rounded border-slate-300 focus:ring-primary cursor-pointer"
+                      className="size-4 text-cyan-500 rounded border-slate-300 cursor-pointer"
                     />
                   </div>
-                  <div>
-                    <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1 block">
-                      Category Name
-                    </label>
-                    <input
-                      type="text"
+                  <LabelInputContainer>
+                    <Label>Category Name</Label>
+                    <Input
                       value={aiProposal.category || ""}
                       onChange={(e) =>
-                        setAiProposal((prev) => (prev ? { ...prev, category: e.target.value } : null))
+                        setAiProposal((prev) =>
+                          prev ? { ...prev, category: e.target.value } : null
+                        )
                       }
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-medium outline-none focus:border-primary"
                       placeholder="e.g. Passives"
                     />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1 block">
-                      Subcategory
-                    </label>
-                    <input
-                      type="text"
+                  </LabelInputContainer>
+                  <LabelInputContainer>
+                    <Label>Subcategory</Label>
+                    <Input
                       value={aiProposal.subcategory || ""}
                       onChange={(e) =>
                         setAiProposal((prev) =>
                           prev ? { ...prev, subcategory: e.target.value } : null
                         )
                       }
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-medium outline-none focus:border-primary"
                       placeholder="e.g. Capacitors"
                     />
-                  </div>
+                  </LabelInputContainer>
                 </div>
               )}
+
               {aiProposal.package !== undefined && (
-                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 space-y-2">
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#080d1a] space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-primary uppercase tracking-wider">
-                      New Package
-                    </label>
+                    <span className="text-[11px] font-bold text-cyan-500 uppercase tracking-wider">
+                      New Package / Footprint
+                    </span>
                     <input
                       type="checkbox"
                       checked={aiProposal.createPackage !== false}
                       onChange={(e) =>
                         setAiProposal((prev) =>
-                          prev ? { ...prev, createPackage: e.target.checked } : null
+                          prev
+                            ? { ...prev, createPackage: e.target.checked }
+                            : null
                         )
                       }
-                      className="w-4 h-4 text-primary rounded border-slate-300 focus:ring-primary cursor-pointer"
+                      className="size-4 text-cyan-500 rounded border-slate-300 cursor-pointer"
                     />
                   </div>
-                  <input
-                    type="text"
+                  <Input
+                    mono
                     value={aiProposal.package || ""}
                     onChange={(e) =>
-                      setAiProposal((prev) => (prev ? { ...prev, package: e.target.value } : null))
+                      setAiProposal((prev) =>
+                        prev ? { ...prev, package: e.target.value } : null
+                      )
                     }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-medium outline-none focus:border-primary"
                     placeholder="e.g. QFN-56"
                   />
                 </div>
               )}
             </div>
 
-            <div className="flex gap-3 justify-end">
-              <button
-                type="button"
+            <div className="flex gap-2.5 justify-end">
+              <GradientPillButton
+                variant="secondary"
+                size="sm"
                 onClick={() => setAiProposal(null)}
                 disabled={isCreatingProposal}
-                className="px-4 py-2 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
               >
                 Ignore
-              </button>
-              <button
-                type="button"
+              </GradientPillButton>
+              <GradientPillButton
+                variant="primary"
+                size="sm"
                 disabled={isCreatingProposal}
                 onClick={async () => {
                   setIsCreatingProposal(true);
@@ -2049,18 +2109,26 @@ export function AddComponent() {
 
                     if (
                       aiProposal.createCategory !== false &&
-                      (aiProposal.category?.trim() || aiProposal.subcategory?.trim())
+                      (aiProposal.category?.trim() ||
+                        aiProposal.subcategory?.trim())
                     ) {
                       const fallbackCat =
-                        categories.find((c) => String(c.id) === String(formData.category))?.name ||
-                        "General";
-                      const targetCatName = (aiProposal.category || fallbackCat).trim();
-                      const targetSubName = (aiProposal.subcategory || "").trim();
+                        categories.find(
+                          (c) => String(c.id) === String(formData.category)
+                        )?.name || "General";
+                      const targetCatName = (
+                        aiProposal.category || fallbackCat
+                      ).trim();
+                      const targetSubName = (
+                        aiProposal.subcategory || ""
+                      ).trim();
 
                       const existingPair = categories.find(
                         (c) =>
-                          c.name.trim().toLowerCase() === targetCatName.toLowerCase() &&
-                          (c.subcategory || "").trim().toLowerCase() === targetSubName.toLowerCase()
+                          c.name.trim().toLowerCase() ===
+                            targetCatName.toLowerCase() &&
+                          (c.subcategory || "").trim().toLowerCase() ===
+                            targetSubName.toLowerCase()
                       );
 
                       if (existingPair) {
@@ -2072,20 +2140,29 @@ export function AddComponent() {
                         categories.some(
                           (c) =>
                             c.id === aiProposal.existingEmptyCategoryId &&
-                            c.name.trim().toLowerCase() === targetCatName.toLowerCase() &&
+                            c.name.trim().toLowerCase() ===
+                              targetCatName.toLowerCase() &&
                             (!c.subcategory || !c.subcategory.trim())
                         )
                       ) {
                         await directus.request(
-                          updateItem("components_types", aiProposal.existingEmptyCategoryId, {
-                            name: targetCatName,
-                            subcategory: targetSubName
-                          })
+                          updateItem(
+                            "components_types",
+                            aiProposal.existingEmptyCategoryId,
+                            {
+                              name: targetCatName,
+                              subcategory: targetSubName,
+                            }
+                          )
                         );
                         setCategories((prev) =>
                           prev.map((c) =>
                             c.id === aiProposal.existingEmptyCategoryId
-                              ? { ...c, name: targetCatName, subcategory: targetSubName }
+                              ? {
+                                  ...c,
+                                  name: targetCatName,
+                                  subcategory: targetSubName,
+                                }
                               : c
                           )
                         );
@@ -2095,7 +2172,7 @@ export function AddComponent() {
                         const catRes = (await directus.request(
                           createItem("components_types", {
                             name: targetCatName,
-                            subcategory: targetSubName
+                            subcategory: targetSubName,
                           })
                         )) as ComponentType;
                         newCatId = String(catRes.id);
@@ -2104,16 +2181,23 @@ export function AddComponent() {
                       }
                     }
 
-                    if (aiProposal.createPackage !== false && aiProposal.package?.trim()) {
+                    if (
+                      aiProposal.createPackage !== false &&
+                      aiProposal.package?.trim()
+                    ) {
                       const targetPkgName = aiProposal.package.trim();
                       const existingPkg = packages.find(
-                        (p) => p.name.trim().toLowerCase() === targetPkgName.toLowerCase()
+                        (p) =>
+                          p.name.trim().toLowerCase() ===
+                          targetPkgName.toLowerCase()
                       );
                       if (existingPkg) {
                         newPkgId = String(existingPkg.id);
                       } else {
                         const pkgRes = (await directus.request(
-                          createItem("components_packages", { name: targetPkgName })
+                          createItem("components_packages", {
+                            name: targetPkgName,
+                          })
                         )) as ComponentPackage;
                         newPkgId = String(pkgRes.id);
                         setPackages((prev) => [...prev, pkgRes]);
@@ -2124,7 +2208,7 @@ export function AddComponent() {
                       ...prev,
                       category: newCatId,
                       subcategory: newSubcat,
-                      pkg: newPkgId
+                      pkg: newPkgId,
                     }));
 
                     toast.success("Created and applied AI suggestions!");
@@ -2136,281 +2220,267 @@ export function AddComponent() {
                     setIsCreatingProposal(false);
                   }
                 }}
-                className="px-4 py-2 rounded-xl text-sm font-semibold bg-primary text-white hover:bg-primary/90 transition-colors shadow-lg shadow-primary/20 flex items-center gap-2 disabled:opacity-50 cursor-pointer"
               >
-                {isCreatingProposal && <Loader2 className="w-4 h-4 animate-spin" />}
-                Create & Apply
-              </button>
+                {isCreatingProposal && (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                )}
+                <span>Create & Apply</span>
+              </GradientPillButton>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AnimatedModal>
 
-      {/* Category Modal */}
-      {showCategoryModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm px-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 max-w-sm w-full shadow-2xl animate-in fade-in zoom-in-95 duration-200">
-            <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-4">
-              {editingCategory ? "Edit Category" : "New Category"}
-            </h3>
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-col gap-2">
-                <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                  Name <span className="text-red-500">*</span>
-                </label>
-                <input
-                  value={modalName}
-                  onChange={(e) => setModalName(e.target.value)}
-                  className={`form-input w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white h-10 px-3 text-sm ${focusClasses}`}
-                  placeholder="e.g. Microcontrollers"
-                />
-              </div>
-              <div className="flex flex-col gap-2">
-                <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                  Subcategory
-                </label>
-                <textarea
-                  value={modalSubcategory}
-                  onChange={(e) => setModalSubcategory(e.target.value)}
-                  className={`form-input w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white p-3 text-sm min-h-[80px] resize-none ${focusClasses}`}
-                  placeholder="e.g. SMD, Through-hole..."
-                />
-              </div>
-            </div>
-            <div className="flex gap-3 justify-end mt-6">
-              <button
-                type="button"
-                onClick={() => setShowCategoryModal(false)}
-                className="px-4 py-2 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveCategory}
-                disabled={isModalSaving || !modalName.trim()}
-                className="px-4 py-2 rounded-xl text-sm font-semibold bg-primary text-white hover:brightness-110 transition-all shadow-lg shadow-primary/20 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
-              >
-                {isModalSaving && <Loader2 className="w-4 h-4 animate-spin" />}
-                {editingCategory ? "Update" : "Create"}
-              </button>
-            </div>
+      {/* Category CRUD Modal */}
+      <AnimatedModal
+        isOpen={showCategoryModal}
+        onClose={() => setShowCategoryModal(false)}
+        showCloseButton
+        className="max-w-sm"
+      >
+        <div className="p-6">
+          <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-5">
+            {editingCategory ? "Edit Category" : "New Category"}
+          </h3>
+          <div className="space-y-4">
+            <LabelInputContainer>
+              <Label>
+                Category Name <span className="text-rose-500">*</span>
+              </Label>
+              <Input
+                value={modalName}
+                onChange={(e) => setModalName(e.target.value)}
+                placeholder="e.g. Microcontrollers"
+              />
+            </LabelInputContainer>
+            <LabelInputContainer>
+              <Label>Subcategory</Label>
+              <Textarea
+                value={modalSubcategory}
+                onChange={(e) => setModalSubcategory(e.target.value)}
+                className="min-h-[80px] resize-none"
+                placeholder="e.g. SMD, ARM Cortex-M, Through-hole..."
+              />
+            </LabelInputContainer>
+          </div>
+          <div className="flex gap-2.5 justify-end mt-6">
+            <GradientPillButton
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowCategoryModal(false)}
+            >
+              Cancel
+            </GradientPillButton>
+            <GradientPillButton
+              variant="primary"
+              size="sm"
+              onClick={handleSaveCategory}
+              disabled={isModalSaving || !modalName.trim()}
+            >
+              {isModalSaving && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>{editingCategory ? "Update" : "Create"}</span>
+            </GradientPillButton>
           </div>
         </div>
-      )}
+      </AnimatedModal>
 
-      {/* LCSC Import Modal */}
-      {showLcscModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm px-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 max-w-md w-full shadow-2xl animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 rounded-xl">
-                  <Download className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-bold text-slate-900 dark:text-white">Import from LCSC</h3>
-                  <p className="text-xs text-slate-500">Datasheet, footprint, pricing & specs</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowLcscModal(false)}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-white p-1 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
+      {/* Direct LCSC Import Modal */}
+      <AnimatedModal
+        isOpen={showLcscModal}
+        onClose={() => setShowLcscModal(false)}
+        showCloseButton
+      >
+        <div className="p-6">
+          <div className="flex items-center gap-3 mb-5">
+            <div className="p-2.5 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 rounded-xl">
+              <Download className="w-5 h-5" />
             </div>
+            <div>
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                Import from LCSC
+              </h3>
+              <p className="text-xs text-slate-500">
+                Datasheet, footprint, pricing & specs
+              </p>
+            </div>
+          </div>
 
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-col gap-2">
-                <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                  LCSC Part Number or URL <span className="text-red-500">*</span>
-                </label>
-                <input
-                  value={lcscSearchCode}
-                  onChange={(e) => setLcscSearchCode(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleLcscImport(lcscSearchCode);
-                    }
-                  }}
-                  className={`form-input w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white h-11 px-3 text-sm ${focusClasses}`}
-                  placeholder="e.g. C2040, C25349, or paste LCSC link"
-                  autoFocus
-                />
-                <p className="text-xs text-slate-400">
-                  Try examples:{" "}
+          <div className="space-y-4">
+            <LabelInputContainer>
+              <Label>
+                LCSC Part Number or URL <span className="text-rose-500">*</span>
+              </Label>
+              <Input
+                mono
+                autoFocus
+                value={lcscSearchCode}
+                onChange={(e) => setLcscSearchCode(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleLcscImport(lcscSearchCode);
+                  }
+                }}
+                placeholder="e.g. C2040, C25349, or paste LCSC link"
+              />
+              <div className="flex flex-wrap gap-1.5 pt-1 text-xs text-slate-400">
+                <span>Examples:</span>
+                {["C2040", "C1525", "C25349"].map((code) => (
                   <button
+                    key={code}
                     type="button"
-                    onClick={() => setLcscSearchCode("C2040")}
-                    className="text-primary hover:underline"
+                    onClick={() => setLcscSearchCode(code)}
+                    className="font-mono text-cyan-500 hover:underline cursor-pointer"
                   >
-                    C2040 (RP2040)
+                    {code}
                   </button>
-                  ,{" "}
-                  <button
-                    type="button"
-                    onClick={() => setLcscSearchCode("C1525")}
-                    className="text-primary hover:underline"
-                  >
-                    C1525 (Capacitor 0402)
-                  </button>
-                  ,{" "}
-                  <button
-                    type="button"
-                    onClick={() => setLcscSearchCode("C25349")}
-                    className="text-primary hover:underline"
-                  >
-                    C25349 (Resistor 1206)
-                  </button>
-                </p>
+                ))}
               </div>
+            </LabelInputContainer>
 
-              {lastLcscData && (
-                <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700/60 text-xs flex flex-col gap-1">
-                  <span className="font-bold text-slate-800 dark:text-slate-200">
-                    {lastLcscData.name} ({lastLcscData.manufacturer})
+            {lastLcscData && (
+              <div className="p-3.5 bg-slate-50 dark:bg-[#080d1a] rounded-xl border border-slate-200 dark:border-white/10 text-xs flex flex-col gap-1">
+                <span className="font-bold text-slate-900 dark:text-white">
+                  {lastLcscData.name} ({lastLcscData.manufacturer})
+                </span>
+                <span className="font-mono text-slate-500">
+                  Package: {lastLcscData.package} • Stock:{" "}
+                  {lastLcscData.stock.toLocaleString()}
+                </span>
+                {lastLcscData.unitPrice && (
+                  <span className="font-mono text-emerald-500 font-bold">
+                    ${lastLcscData.unitPrice.toFixed(4)} USD
                   </span>
-                  <span className="text-slate-500">
-                    Package: {lastLcscData.package} • Stock: {lastLcscData.stock.toLocaleString()}
-                  </span>
-                  {lastLcscData.unitPrice && (
-                    <span className="text-emerald-600 font-semibold">
-                      ${lastLcscData.unitPrice.toFixed(4)} USD
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="flex gap-3 justify-end mt-6">
-              <button
-                type="button"
-                onClick={() => setShowLcscModal(false)}
-                className="px-4 py-2 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => handleLcscImport(lcscSearchCode)}
-                disabled={isLcscLoading || !lcscSearchCode.trim()}
-                className="px-5 py-2 rounded-xl text-sm font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-all shadow-lg shadow-emerald-600/20 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
-              >
-                {isLcscLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-                Fetch & Auto-fill
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Package Modal */}
-      {showPackageModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm px-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 max-w-sm w-full shadow-2xl animate-in fade-in zoom-in-95 duration-200">
-            <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-4">
-              {editingPackage ? "Edit Package" : "New Package"}
-            </h3>
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-col gap-2">
-                <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                  Name <span className="text-red-500">*</span>
-                </label>
-                <input
-                  value={modalName}
-                  onChange={(e) => setModalName(e.target.value)}
-                  className={`form-input w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white h-10 px-3 text-sm ${focusClasses}`}
-                  placeholder="e.g. DIP-28"
-                />
+                )}
               </div>
-            </div>
-            <div className="flex gap-3 justify-end mt-6">
-              <button
-                type="button"
-                onClick={() => setShowPackageModal(false)}
-                className="px-4 py-2 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleSavePackage}
-                disabled={isModalSaving || !modalName.trim()}
-                className="px-4 py-2 rounded-xl text-sm font-semibold bg-primary text-white hover:brightness-110 transition-all shadow-lg shadow-primary/20 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
-              >
-                {isModalSaving && <Loader2 className="w-4 h-4 animate-spin" />}
-                {editingPackage ? "Update" : "Create"}
-              </button>
-            </div>
+            )}
+          </div>
+
+          <div className="flex gap-2.5 justify-end mt-6">
+            <GradientPillButton
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowLcscModal(false)}
+            >
+              Cancel
+            </GradientPillButton>
+            <GradientPillButton
+              variant="emerald"
+              size="sm"
+              onClick={() => handleLcscImport(lcscSearchCode)}
+              disabled={isLcscLoading || !lcscSearchCode.trim()}
+            >
+              {isLcscLoading && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>Fetch & Auto-Fill</span>
+            </GradientPillButton>
           </div>
         </div>
-      )}
+      </AnimatedModal>
+
+      {/* Package CRUD Modal */}
+      <AnimatedModal
+        isOpen={showPackageModal}
+        onClose={() => setShowPackageModal(false)}
+        showCloseButton
+        className="max-w-sm"
+      >
+        <div className="p-6">
+          <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-5">
+            {editingPackage ? "Edit Package" : "New Package"}
+          </h3>
+          <LabelInputContainer>
+            <Label>
+              Footprint Name <span className="text-rose-500">*</span>
+            </Label>
+            <Input
+              mono
+              value={modalName}
+              onChange={(e) => setModalName(e.target.value)}
+              placeholder="e.g. DIP-28, QFN-56, SMD 0402"
+            />
+          </LabelInputContainer>
+          <div className="flex gap-2.5 justify-end mt-6">
+            <GradientPillButton
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowPackageModal(false)}
+            >
+              Cancel
+            </GradientPillButton>
+            <GradientPillButton
+              variant="primary"
+              size="sm"
+              onClick={handleSavePackage}
+              disabled={isModalSaving || !modalName.trim()}
+            >
+              {isModalSaving && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>{editingPackage ? "Update" : "Create"}</span>
+            </GradientPillButton>
+          </div>
+        </div>
+      </AnimatedModal>
 
       {/* Web Image Search Modal */}
-      {showImageSearchModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm px-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 max-w-2xl w-full shadow-2xl animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[80vh]">
-            <div className="flex justify-between items-center mb-6">
-              <h3 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <Globe className="w-5 h-5 text-primary" />
-                Search Web Images
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowImageSearchModal(null)}
-                className="p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      <AnimatedModal
+        isOpen={Boolean(showImageSearchModal)}
+        onClose={() => setShowImageSearchModal(null)}
+        showCloseButton
+        className="max-w-2xl flex flex-col max-h-[82vh]"
+      >
+        {showImageSearchModal && (
+          <div className="p-6 flex flex-col max-h-[82vh]">
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2.5 mb-5">
+              <Globe className="w-5 h-5 text-cyan-500" />
+              <span>Search Web Component Photos</span>
+            </h3>
 
-            <div className="flex gap-2 mb-6">
-              <div className="relative flex-1">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                <input
-                  defaultValue={showImageSearchModal.query}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") handleSearchImages(e.currentTarget.value);
-                  }}
-                  placeholder="Search for images..."
-                  className="w-full pl-9 pr-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none"
-                />
-              </div>
-              <button
-                type="button"
+            <div className="flex gap-2.5 mb-5">
+              <Input
+                defaultValue={showImageSearchModal.query}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter")
+                    handleSearchImages(e.currentTarget.value);
+                }}
+                placeholder="Search for images..."
+                wrapperClassName="flex-1"
+              />
+              <GradientPillButton
+                variant="primary"
+                size="md"
+                disabled={isSearchingImages}
                 onClick={() => {
                   const input = document.querySelector(
                     'input[placeholder="Search for images..."]'
                   ) as HTMLInputElement;
                   if (input) handleSearchImages(input.value);
                 }}
-                disabled={isSearchingImages}
-                className="px-4 py-2 bg-primary text-white rounded-lg text-sm font-bold hover:brightness-110 transition-all disabled:opacity-50"
               >
-                {isSearchingImages ? <Loader2 className="w-4 h-4 animate-spin" /> : "Search"}
-              </button>
+                {isSearchingImages ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Search className="w-4 h-4" />
+                )}
+                <span>Search</span>
+              </GradientPillButton>
             </div>
 
-            <div className="flex-1 overflow-y-auto pr-2">
+            <div className="flex-1 overflow-y-auto pr-1">
               {isSearchingImages ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
                   {[1, 2, 3, 4, 5, 6].map((n) => (
                     <div
                       key={n}
-                      className="aspect-square rounded-xl bg-slate-100 dark:bg-slate-800 animate-pulse"
+                      className="aspect-square rounded-xl bg-slate-100 dark:bg-white/5 animate-pulse"
                     />
                   ))}
                 </div>
               ) : searchResults.length > 0 ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
                   {searchResults.map((result, idx) => (
                     <div
                       key={idx}
                       onClick={() => selectWebImage(result.url)}
-                      className="group relative aspect-square rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 cursor-pointer hover:border-primary transition-all"
+                      className="group relative aspect-square rounded-xl overflow-hidden border border-slate-200 dark:border-white/10 cursor-pointer hover:border-cyan-400 transition-all"
                     >
                       <img
                         src={result.url}
@@ -2418,9 +2488,9 @@ export function AddComponent() {
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
                       />
-                      <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                        <span className="text-white text-[10px] font-bold uppercase tracking-widest bg-primary px-2 py-1 rounded">
-                          Select
+                      <div className="absolute inset-0 bg-slate-950/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                        <span className="rounded-full bg-gradient-to-r from-cyan-500 to-indigo-600 text-white text-[11px] font-bold px-3 py-1 shadow-md">
+                          Select Photo
                         </span>
                       </div>
                     </div>
@@ -2428,21 +2498,22 @@ export function AddComponent() {
                 </div>
               ) : (
                 <div className="flex flex-col items-center justify-center py-12 text-slate-400">
-                  <ImageIcon className="w-12 h-12 mb-4 opacity-20" />
-                  <p>Enter a search term to find images</p>
+                  <ImageIcon className="w-12 h-12 mb-3 opacity-25" />
+                  <p className="text-sm">Enter a part number above to search photos</p>
                 </div>
               )}
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AnimatedModal>
 
       {/* Camera Barcode Scanner Modal */}
       {showScanner && (
         <BarcodeScanner
           onScan={(decodedText) => {
             const parsed = parseLcscBagScan(decodedText);
-            const newBarcode = parsed.internalBagBarcode || parsed.rawNormalized;
+            const newBarcode =
+              parsed.internalBagBarcode || parsed.rawNormalized;
             if (newBarcode && !barcodes.includes(newBarcode)) {
               setBarcodes((prev) => [...prev, newBarcode]);
               toast.success(`Scanned: ${newBarcode}`);
@@ -2450,7 +2521,8 @@ export function AddComponent() {
             if (parsed.lcscPartNumber) {
               setFormData((prev) => ({
                 ...prev,
-                packetReference: prev.packetReference || parsed.lcscPartNumber || ""
+                packetReference:
+                  prev.packetReference || parsed.lcscPartNumber || "",
               }));
             }
             setShowScanner(false);
@@ -2469,7 +2541,8 @@ export function AddComponent() {
         setPackages={setPackages}
         locations={locations}
         defaultLocationId={
-          formData.storageLocation || (locations.length > 0 ? String(locations[0].id) : "")
+          formData.storageLocation ||
+          (locations.length > 0 ? String(locations[0].id) : "")
         }
         enableAiSuggestions={settings.enableAiSuggestions}
       />

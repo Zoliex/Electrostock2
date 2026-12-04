@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useState } from "react";
 import {
   Paperclip,
   Image as ImageIcon,
@@ -13,7 +13,7 @@ import {
   Link2,
   CheckCircle2,
   ExternalLink,
-  AlertCircle
+  AlertCircle,
 } from "lucide-react";
 import MDEditor from "@uiw/react-md-editor";
 import { getFileUrl } from "../../lib/directus";
@@ -21,18 +21,28 @@ import {
   ComponentFormData,
   ProceduralState,
   StepValidationErrors,
-  focusClasses
 } from "./types";
 import {
   ResistorVisual,
   InductorVisual,
   TransistorVisual,
-  CapacitorVisual
+  CapacitorVisual,
 } from "./ProceduralVisuals";
+import { CardSpotlight } from "../ui/card-spotlight";
+import { Input, Textarea } from "../ui/input";
+import { Label, LabelInputContainer } from "../ui/label";
+import { FileUploadZone } from "../ui/file-upload";
+import { AnimatedPillTabs } from "../ui/tabs";
+import {
+  GradientPillButton,
+  HoverBorderGradientButton,
+} from "../ui/gradient-pill-button";
 
 interface StepSpecsProps {
   formData: ComponentFormData;
-  onInputChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => void;
+  onInputChange: (
+    e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>
+  ) => void;
   setDescription: (val: string) => void;
   previewMode: boolean;
   setPreviewMode: (val: boolean) => void;
@@ -85,14 +95,11 @@ export const StepSpecs: React.FC<StepSpecsProps> = ({
   onOpenDatasheetSearch,
   onOpenImageSearch,
   onAiFill,
-  errors
+  errors,
 }) => {
-  const mainImageRef = useRef<HTMLInputElement>(null);
-  const datasheetRef = useRef<HTMLInputElement>(null);
-  const additionalImagesRef = useRef<HTMLInputElement>(null);
-  const additionalFilesRef = useRef<HTMLInputElement>(null);
-
-  const [manualDatasheetInput, setManualDatasheetInput] = useState(linkedDatasheetUrl || "");
+  const [manualDatasheetInput, setManualDatasheetInput] = useState(
+    linkedDatasheetUrl || ""
+  );
   const [isAttachingUrl, setIsAttachingUrl] = useState(false);
 
   const {
@@ -111,28 +118,8 @@ export const StepSpecs: React.FC<StepSpecsProps> = ({
     resistorUnit,
     inductorUnit,
     capacitorUnit,
-    isBatchMode
+    isBatchMode,
   } = procedural;
-
-  const handleSingleFile = (
-    e: React.ChangeEvent<HTMLInputElement>,
-    setter: React.Dispatch<React.SetStateAction<File | null>>
-  ) => {
-    if (e.target.files && e.target.files.length > 0) {
-      setter(e.target.files[0]);
-    }
-  };
-
-  const handleMultipleFiles = (
-    e: React.ChangeEvent<HTMLInputElement>,
-    setter: React.Dispatch<React.SetStateAction<File[]>>
-  ) => {
-    if (e.target.files) {
-      const newFiles = Array.from(e.target.files);
-      setter((prev) => [...prev, ...newFiles]);
-    }
-    e.target.value = "";
-  };
 
   const removeMultipleFile = (
     index: number,
@@ -153,142 +140,143 @@ export const StepSpecs: React.FC<StepSpecsProps> = ({
   };
 
   const insertSpecTemplate = () => {
-    const template = `## ${formData.name || "Component Overview"}\n\n### Key Features\n- Operating Voltage: \n- Package / Footprint: \n- Temperature Range: \n\n### Pinout & Application Notes\n- `;
-    setDescription(formData.description ? `${formData.description}\n\n${template}` : template);
+    const template = `## ${
+      formData.name || "Component Overview"
+    }\n\n### Key Features\n- Operating Voltage: \n- Package / Footprint: \n- Temperature Range: \n\n### Pinout & Application Notes\n- `;
+    setDescription(
+      formData.description ? `${formData.description}\n\n${template}` : template
+    );
   };
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-200">
+    <div className="space-y-6">
       {/* Technical Specifications & Markdown Description */}
-      <section className="bg-white dark:bg-slate-900/60 p-6 sm:p-8 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800/80 pb-4">
-          <div className="flex items-center gap-2.5 text-primary">
-            <div className="p-2 rounded-xl bg-primary/10">
+      <CardSpotlight className="p-5 sm:p-8 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 dark:border-white/10 pb-5">
+          <div className="flex items-center gap-3">
+            <div className="flex size-10 items-center justify-center rounded-xl bg-cyan-500/15 border border-cyan-500/25 text-cyan-500">
               <FileText className="w-5 h-5" />
             </div>
             <div>
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                Step 2: Specifications & Datasheet
+                Specifications & Datasheet
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Document technical specs, attach the component datasheet PDF, and upload product photos
+                Technical Markdown specs, official PDF datasheet, and component photos
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
+            <GradientPillButton
+              variant="secondary"
+              size="xs"
               onClick={insertSpecTemplate}
-              className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold transition-colors cursor-pointer"
             >
               + Spec Template
-            </button>
+            </GradientPillButton>
+
             {enableAiSuggestions && (
-              <button
-                type="button"
+              <HoverBorderGradientButton
                 onClick={onAiFill}
                 disabled={isAiFilling || !formData.name.trim()}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary hover:text-white transition-all disabled:opacity-50 text-xs font-bold cursor-pointer"
+                className="h-8 px-3 text-xs"
               >
-                {isAiFilling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                <span>Generate Specs with AI</span>
-              </button>
+                {isAiFilling ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+                )}
+                <span>Generate with AI</span>
+              </HoverBorderGradientButton>
             )}
-            <div className="flex bg-slate-100 dark:bg-slate-800 rounded-lg p-1">
-              <button
-                type="button"
-                onClick={() => setPreviewMode(false)}
-                className={`px-3 py-1 text-xs font-bold rounded-md transition-colors cursor-pointer ${
-                  !previewMode
-                    ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm"
-                    : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
-                }`}
-              >
-                Write
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewMode(true)}
-                className={`px-3 py-1 text-xs font-bold rounded-md transition-colors cursor-pointer ${
-                  previewMode
-                    ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm"
-                    : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
-                }`}
-              >
-                Preview
-              </button>
-            </div>
+
+            <AnimatedPillTabs
+              layoutId="specs-markdown-tabs"
+              value={previewMode ? "preview" : "write"}
+              onChange={(v) => setPreviewMode(v === "preview")}
+              options={[
+                { value: "write", label: "Write" },
+                { value: "preview", label: "Preview" },
+              ]}
+            />
           </div>
         </div>
 
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="component-description-textarea" className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-            Description & Technical Specifications <span className="text-red-500">*</span>
-          </label>
-          <div
-            className={`border ${
-              errors.description ? "border-red-500 ring-2 ring-red-500/10" : "border-slate-200 dark:border-slate-700"
-            } rounded-xl overflow-hidden focus-within:border-primary focus-within:ring-4 focus-within:ring-primary/20 transition-all bg-white dark:bg-slate-900 min-h-[210px]`}
-          >
-            {!previewMode ? (
-              <textarea
-                id="component-description-textarea"
-                name="description"
-                value={formData.description}
-                onChange={onInputChange}
-                className="w-full h-full min-h-[210px] p-4 bg-transparent border-none focus:ring-0 text-slate-900 dark:text-white text-sm resize-y outline-none font-mono"
-                placeholder="Enter component specifications, electrical ratings, pinout, and technical notes... (Markdown supported)"
-              />
-            ) : (
-              <div className="p-4 prose dark:prose-invert max-w-none min-h-[210px] text-sm [&_table]:w-full [&_table]:border-collapse [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:text-slate-800 dark:[&_th]:text-slate-200 [&_th]:px-3 [&_th]:py-2 [&_td]:px-3 [&_td]:py-2 [&_td]:border-t [&_td]:border-slate-200 dark:[&_td]:border-slate-800 [&_tr]:bg-transparent!">
-                {formData.description ? (
-                  <MDEditor.Markdown
-                    source={formData.description}
-                    style={{ backgroundColor: "transparent", color: "inherit" }}
-                  />
-                ) : (
-                  <p className="text-slate-400 italic">Nothing to preview...</p>
-                )}
-              </div>
-            )}
-          </div>
+        <LabelInputContainer>
+          <Label htmlFor="component-description-textarea">
+            Description & Technical Specifications{" "}
+            <span className="text-rose-500">*</span>
+          </Label>
+
+          {!previewMode ? (
+            <Textarea
+              id="component-description-textarea"
+              name="description"
+              mono
+              hasError={Boolean(errors.description)}
+              value={formData.description}
+              onChange={onInputChange}
+              className="min-h-[220px] resize-y"
+              placeholder="Enter component specifications, electrical ratings, pinout, and technical notes... (Markdown supported)"
+            />
+          ) : (
+            <div className="rounded-xl border border-slate-200 dark:border-white/12 bg-white dark:bg-[#0b1120] p-4 prose dark:prose-invert max-w-none min-h-[220px] text-sm [&_table]:w-full [&_table]:border-collapse [&_th]:bg-slate-100 dark:[&_th]:bg-white/[0.05] [&_th]:px-3 [&_th]:py-2 [&_td]:px-3 [&_td]:py-2 [&_td]:font-mono [&_td]:border-t [&_td]:border-slate-200 dark:[&_td]:border-white/10 [&_tr]:bg-transparent!">
+              {formData.description ? (
+                <MDEditor.Markdown
+                  source={formData.description}
+                  style={{ backgroundColor: "transparent", color: "inherit" }}
+                />
+              ) : (
+                <p className="text-slate-400 italic">Nothing to preview...</p>
+              )}
+            </div>
+          )}
+
           {errors.description && (
-            <p className="text-xs text-red-500 flex items-center gap-1 font-medium mt-0.5">
+            <p className="text-xs text-rose-500 flex items-center gap-1 font-medium mt-0.5">
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
               {errors.description}
             </p>
           )}
-        </div>
-      </section>
+        </LabelInputContainer>
+      </CardSpotlight>
 
       {/* Assets & Documentation */}
-      <section className="bg-white dark:bg-slate-900/60 p-6 sm:p-8 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-6">
+      <CardSpotlight className="p-5 sm:p-8 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-primary">
-            <Paperclip className="w-5 h-5" />
-            <h3 className="text-lg font-bold text-slate-900 dark:text-white">Assets & Documentation</h3>
+          <div className="flex items-center gap-2.5">
+            <div className="flex size-9 items-center justify-center rounded-xl bg-indigo-500/15 border border-indigo-500/25 text-indigo-400">
+              <Paperclip className="w-4 h-4" />
+            </div>
+            <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+              Assets & Documentation
+            </h3>
           </div>
+
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
+            <GradientPillButton
+              variant="secondary"
+              size="sm"
               onClick={onOpenDatasheetSearch}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 hover:bg-blue-600 hover:text-white transition-all text-xs font-bold border border-blue-500/20 cursor-pointer"
-              title="Search distributor catalog for datasheet PDF and part specs"
             >
-              <Search className="w-3.5 h-3.5" />
+              <Search className="w-3.5 h-3.5 text-cyan-500" />
               <span>Lookup Datasheet & Part</span>
-            </button>
-            <button
-              type="button"
+            </GradientPillButton>
+
+            <GradientPillButton
+              variant="emerald"
+              size="sm"
               onClick={onAutoFillAssets}
               disabled={isLcscLoading}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white transition-all text-xs font-bold border border-emerald-500/20 shadow-sm cursor-pointer"
-              title="Automatically fill image, datasheet, photos, and documentation"
             >
-              {isLcscLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+              {isLcscLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
               <span>Auto-Fill All Assets</span>
-            </button>
+            </GradientPillButton>
           </div>
         </div>
 
@@ -296,17 +284,17 @@ export const StepSpecs: React.FC<StepSpecsProps> = ({
           {/* Main Image */}
           <div className="flex flex-col gap-2">
             <div className="flex justify-between items-center">
-              <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                Main Image <span className="text-red-500">*</span>
-              </label>
-              <button
-                type="button"
+              <Label>
+                Main Image <span className="text-rose-500">*</span>
+              </Label>
+              <GradientPillButton
+                variant="secondary"
+                size="xs"
                 onClick={() => onOpenImageSearch("main", formData.name)}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-primary hover:text-white transition-all border border-slate-200 dark:border-slate-700 hover:border-primary cursor-pointer"
               >
-                <Globe className="w-3.5 h-3.5" />
-                <span className="text-[10px] font-bold uppercase tracking-wider">Search Web</span>
-              </button>
+                <Globe className="w-3 h-3 text-cyan-500" />
+                <span>Search Web</span>
+              </GradientPillButton>
             </div>
 
             {isResistor ? (
@@ -324,7 +312,9 @@ export const StepSpecs: React.FC<StepSpecsProps> = ({
                 tolerance={tolerance}
               />
             ) : isTransistor ? (
-              <TransistorVisual value={isBatchMode ? "Batch Mode" : transistorValue} />
+              <TransistorVisual
+                value={isBatchMode ? "Batch Mode" : transistorValue}
+              />
             ) : isCapacitor ? (
               <CapacitorVisual
                 value={isBatchMode ? "Batch Mode" : capacitorValue}
@@ -332,162 +322,148 @@ export const StepSpecs: React.FC<StepSpecsProps> = ({
                 type={capacitorType}
               />
             ) : (
-              <div
-                onClick={() => mainImageRef.current?.click()}
-                className={`flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed ${
-                  errors.mainImage
-                    ? "border-red-500 bg-red-50/20 dark:bg-red-950/10"
-                    : "border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50"
-                } p-6 hover:border-primary hover:bg-primary/5 transition-all group cursor-pointer min-h-[160px]`}
-              >
-                {mainImage ? (
-                  <div className="flex flex-col items-center text-primary w-full">
-                    <img
-                      src={URL.createObjectURL(mainImage)}
-                      alt="Main preview"
-                      className="w-full h-32 object-contain rounded-lg mb-2"
-                    />
-                    <p className="text-sm font-bold text-center truncate w-full px-4">{mainImage.name}</p>
-                    <p className="text-xs opacity-70 mt-1">Click to replace</p>
-                  </div>
-                ) : existingMainImage ? (
-                  <div className="flex flex-col items-center text-primary w-full">
-                    <img
-                      src={getFileUrl(existingMainImage)}
-                      alt="Existing Main"
-                      className="w-full h-32 object-contain rounded-lg mb-2"
-                    />
-                    <p className="text-sm font-bold text-center truncate w-full px-4">Current Image</p>
-                    <p className="text-xs opacity-70 mt-1">Click to replace</p>
-                  </div>
-                ) : (
-                  <>
-                    <ImageIcon className="w-8 h-8 text-slate-400 group-hover:text-primary transition-colors" />
-                    <div className="text-center">
-                      <p className="text-sm font-bold text-slate-700 dark:text-slate-200 group-hover:text-primary transition-colors">
-                        Upload Main Image
+              <FileUploadZone
+                accept="image/*"
+                hasError={Boolean(errors.mainImage)}
+                icon={<ImageIcon className="w-5 h-5" />}
+                title="Upload Main Image"
+                subtitle="Drag & drop PNG/JPG or click to browse"
+                onFilesSelected={(files) => setMainImage(files[0])}
+                previewContent={
+                  mainImage ? (
+                    <div className="flex flex-col items-center text-cyan-500 w-full">
+                      <img
+                        src={URL.createObjectURL(mainImage)}
+                        alt="Main preview"
+                        className="w-full h-32 object-contain rounded-lg mb-2"
+                      />
+                      <p className="text-xs font-mono font-bold text-center truncate w-full px-4">
+                        {mainImage.name}
                       </p>
-                      <p className="text-xs text-slate-500 mt-1">PNG, JPG up to 5MB</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Click or drop to replace
+                      </p>
                     </div>
-                  </>
-                )}
-              </div>
+                  ) : existingMainImage ? (
+                    <div className="flex flex-col items-center text-cyan-500 w-full">
+                      <img
+                        src={getFileUrl(existingMainImage)}
+                        alt="Existing Main"
+                        className="w-full h-32 object-contain rounded-lg mb-2"
+                      />
+                      <p className="text-xs font-bold text-center">Current Image</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Click or drop to replace
+                      </p>
+                    </div>
+                  ) : undefined
+                }
+              />
             )}
-            <input
-              type="file"
-              hidden
-              ref={mainImageRef}
-              accept="image/*"
-              onChange={(e) => handleSingleFile(e, setMainImage)}
-            />
+
             {errors.mainImage && (
-              <p className="text-xs text-red-500 flex items-center gap-1 font-medium">
+              <p className="text-xs text-rose-500 flex items-center gap-1 font-medium">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                 {errors.mainImage}
               </p>
             )}
           </div>
 
-          {/* Datasheet (PDF/Image) + Live Lookup & Manual URL Fallback */}
+          {/* Datasheet PDF / Image */}
           <div className="flex flex-col gap-2">
             <div className="flex justify-between items-center">
-              <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                Datasheet (PDF/Image)
-              </label>
+              <Label>Datasheet (PDF / Pinout)</Label>
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
+                <GradientPillButton
+                  variant="primary"
+                  size="xs"
                   onClick={onOpenDatasheetSearch}
-                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary hover:text-white transition-all text-[10px] font-bold uppercase tracking-wider cursor-pointer"
                 >
                   <Search className="w-3 h-3" />
                   <span>Lookup PDF</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenImageSearch("datasheet", `${formData.name} datasheet`)}
-                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-primary hover:text-white transition-all border border-slate-200 dark:border-slate-700 hover:border-primary text-[10px] font-bold uppercase tracking-wider cursor-pointer"
+                </GradientPillButton>
+                <GradientPillButton
+                  variant="secondary"
+                  size="xs"
+                  onClick={() =>
+                    onOpenImageSearch("datasheet", `${formData.name} datasheet`)
+                  }
                 >
                   <Globe className="w-3 h-3" />
-                  <span>Search Web</span>
-                </button>
+                  <span>Web</span>
+                </GradientPillButton>
               </div>
             </div>
 
-            <div
-              onClick={() => datasheetRef.current?.click()}
-              className="flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-6 hover:border-primary hover:bg-primary/5 transition-all group cursor-pointer min-h-[160px]"
-            >
-              {datasheet ? (
-                <div className="flex flex-col items-center text-primary w-full">
-                  {datasheet.type.startsWith("image/") ? (
-                    <img
-                      src={URL.createObjectURL(datasheet)}
-                      alt="Datasheet preview"
-                      className="w-full h-32 object-contain rounded-lg mb-2"
-                    />
-                  ) : (
-                    <div className="flex flex-col items-center justify-center w-full h-32 bg-red-50 dark:bg-red-900/10 rounded-lg mb-2 border border-red-100 dark:border-red-900/30">
-                      <FileText className="w-10 h-10 text-red-500 mb-2" />
-                      <span className="text-xs font-bold text-red-600 dark:text-red-400">PDF Datasheet Attached</span>
-                      <span className="text-[10px] text-red-500/70">
-                        {(datasheet.size / 1024 / 1024).toFixed(2)} MB
+            <FileUploadZone
+              accept=".pdf,image/*"
+              icon={<FileText className="w-5 h-5" />}
+              title="Upload Datasheet PDF"
+              subtitle="Drag & drop PDF/image or use Lookup PDF"
+              onFilesSelected={(files) => setDatasheet(files[0])}
+              previewContent={
+                datasheet ? (
+                  <div className="flex flex-col items-center w-full">
+                    {datasheet.type.startsWith("image/") ? (
+                      <img
+                        src={URL.createObjectURL(datasheet)}
+                        alt="Datasheet preview"
+                        className="w-full h-28 object-contain rounded-lg mb-2"
+                      />
+                    ) : (
+                      <div className="flex flex-col items-center justify-center w-full h-28 rounded-xl mb-2 border border-rose-500/30 bg-rose-500/10">
+                        <FileText className="w-9 h-9 text-rose-400 mb-1.5" />
+                        <span className="text-xs font-bold text-rose-500 dark:text-rose-300">
+                          PDF Datasheet Attached
+                        </span>
+                        <span className="text-[10px] font-mono text-rose-400/80">
+                          {(datasheet.size / 1024 / 1024).toFixed(2)} MB
+                        </span>
+                      </div>
+                    )}
+                    <p className="text-xs font-mono font-bold text-center truncate w-full px-4">
+                      {datasheet.name}
+                    </p>
+                  </div>
+                ) : existingDatasheet ? (
+                  <div className="flex flex-col items-center w-full">
+                    <div className="flex flex-col items-center justify-center w-full h-28 rounded-xl mb-2 border border-cyan-500/25 bg-cyan-500/10">
+                      <FileText className="w-9 h-9 text-cyan-400 mb-1.5" />
+                      <span className="text-xs font-bold text-cyan-600 dark:text-cyan-300">
+                        Current Datasheet Stored
                       </span>
                     </div>
-                  )}
-                  <p className="text-sm font-bold text-center truncate w-full px-4">{datasheet.name}</p>
-                  <p className="text-xs opacity-70 mt-1">Click to replace</p>
-                </div>
-              ) : existingDatasheet ? (
-                <div className="flex flex-col items-center text-primary w-full">
-                  <div className="flex flex-col items-center justify-center w-full h-32 bg-slate-100 dark:bg-slate-800 rounded-lg mb-2 border border-slate-200 dark:border-slate-700">
-                    <FileText className="w-10 h-10 text-slate-500 mb-2" />
-                    <span className="text-xs font-bold text-slate-600 dark:text-slate-400">Current Datasheet</span>
-                  </div>
-                  <p className="text-xs opacity-70 mt-1">Click to replace</p>
-                </div>
-              ) : (
-                <>
-                  <FileText className="w-8 h-8 text-slate-400 group-hover:text-primary transition-colors" />
-                  <div className="text-center">
-                    <p className="text-sm font-bold text-slate-700 dark:text-slate-200 group-hover:text-primary transition-colors">
-                      Upload Datasheet
+                    <p className="text-[11px] text-slate-400">
+                      Click or drop to replace
                     </p>
-                    <p className="text-xs text-slate-500 mt-1">PDF or Image (or use Lookup PDF above)</p>
                   </div>
-                </>
-              )}
-            </div>
-            <input
-              type="file"
-              hidden
-              ref={datasheetRef}
-              accept=".pdf,image/*"
-              onChange={(e) => handleSingleFile(e, setDatasheet)}
+                ) : undefined
+              }
             />
 
-            {/* Direct Datasheet PDF URL Fallback Input */}
+            {/* Direct Datasheet PDF URL Fallback */}
             <div className="flex flex-col gap-1.5 pt-1">
-              <div className="flex items-center justify-between text-[11px] text-slate-500">
+              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
                 <span className="flex items-center gap-1 font-medium">
-                  <Link2 className="w-3 h-3 text-primary" />
-                  Direct Datasheet PDF URL (Fallback):
+                  <Link2 className="w-3 h-3 text-cyan-500" />
+                  Direct PDF URL Fallback:
                 </span>
                 {linkedDatasheetUrl && (
                   <a
                     href={linkedDatasheetUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-primary hover:underline font-semibold"
+                    className="inline-flex items-center gap-1 text-cyan-500 hover:underline font-semibold"
                   >
                     <span>Open Linked PDF</span>
                     <ExternalLink className="w-2.5 h-2.5" />
                   </a>
                 )}
               </div>
-              <div className="flex gap-1.5">
-                <input
+              <div className="flex gap-2 items-center">
+                <Input
                   type="url"
+                  mono
                   value={manualDatasheetInput}
                   onChange={(e) => setManualDatasheetInput(e.target.value)}
                   onKeyDown={(e) => {
@@ -496,22 +472,23 @@ export const StepSpecs: React.FC<StepSpecsProps> = ({
                       handleAttachUrlClick();
                     }
                   }}
-                  placeholder="Paste datasheet PDF URL (https://.../datasheet.pdf)"
-                  className={`flex-1 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs ${focusClasses}`}
+                  placeholder="https://.../datasheet.pdf"
+                  className="h-9 text-xs"
+                  wrapperClassName="flex-1"
                 />
-                <button
-                  type="button"
+                <GradientPillButton
+                  variant="secondary"
+                  size="sm"
                   onClick={handleAttachUrlClick}
                   disabled={isAttachingUrl || !manualDatasheetInput.trim()}
-                  className="px-3 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-primary hover:text-white text-slate-700 dark:text-slate-300 text-xs font-semibold border border-slate-200 dark:border-slate-700 transition-colors disabled:opacity-50 flex items-center gap-1 shrink-0 cursor-pointer"
                 >
                   {isAttachingUrl ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                   )}
                   <span>Attach</span>
-                </button>
+                </GradientPillButton>
               </div>
             </div>
           </div>
@@ -519,52 +496,40 @@ export const StepSpecs: React.FC<StepSpecsProps> = ({
 
         {/* Additional Images & Additional Files */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
-          {/* Additional Images */}
           <div className="flex flex-col gap-2">
-            <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">Additional Images</label>
-            <div
-              onClick={() => additionalImagesRef.current?.click()}
-              className="flex flex-col items-center justify-center gap-2.5 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-4 hover:border-primary hover:bg-primary/5 transition-all group cursor-pointer"
-            >
-              <UploadCloud className="w-6 h-6 text-slate-400 group-hover:text-primary transition-colors" />
-              <div className="text-center">
-                <p className="text-sm font-bold text-slate-700 dark:text-slate-200 group-hover:text-primary transition-colors">
-                  Add More Images
-                </p>
-                <p className="text-xs text-slate-500">Select multiple files</p>
-              </div>
-            </div>
-            <input
-              type="file"
-              hidden
-              multiple
-              ref={additionalImagesRef}
+            <Label>Additional Photos</Label>
+            <FileUploadZone
               accept="image/*"
-              onChange={(e) => handleMultipleFiles(e, setAdditionalImages)}
+              multiple
+              icon={<UploadCloud className="w-5 h-5" />}
+              title="Add Extra Images"
+              subtitle="Drop multiple product or pinout photos"
+              className="min-h-[126px] p-4"
+              onFilesSelected={(files) =>
+                setAdditionalImages((prev) => [...prev, ...files])
+              }
             />
-
             {additionalImages.length > 0 && (
               <div className="flex flex-col gap-2 mt-1 max-h-36 overflow-y-auto pr-1">
                 {additionalImages.map((file, idx) => (
                   <div
                     key={idx}
-                    className="flex items-center justify-between bg-slate-100 dark:bg-slate-800 p-2 rounded-lg border border-slate-200 dark:border-slate-700"
+                    className="flex items-center justify-between bg-slate-50 dark:bg-[#080d1a] p-2 rounded-xl border border-slate-200 dark:border-white/10"
                   >
                     <div className="flex items-center gap-2 overflow-hidden">
                       <img
                         src={URL.createObjectURL(file)}
                         alt={`Preview ${idx}`}
-                        className="w-8 h-8 object-cover rounded shrink-0 border border-slate-200 dark:border-slate-700"
+                        className="size-8 object-cover rounded-lg shrink-0 border border-white/10"
                       />
-                      <span className="text-xs truncate">{file.name}</span>
+                      <span className="text-xs font-mono truncate">
+                        {file.name}
+                      </span>
                     </div>
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        removeMultipleFile(idx, setAdditionalImages);
-                      }}
-                      className="text-slate-400 hover:text-red-500 p-1 transition-colors cursor-pointer"
+                      onClick={() => removeMultipleFile(idx, setAdditionalImages)}
+                      className="text-slate-400 hover:text-rose-500 p-1 transition-colors cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -574,47 +539,35 @@ export const StepSpecs: React.FC<StepSpecsProps> = ({
             )}
           </div>
 
-          {/* Additional Files */}
           <div className="flex flex-col gap-2">
-            <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">Additional Files</label>
-            <div
-              onClick={() => additionalFilesRef.current?.click()}
-              className="flex flex-col items-center justify-center gap-2.5 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-4 hover:border-primary hover:bg-primary/5 transition-all group cursor-pointer"
-            >
-              <FilePlus className="w-6 h-6 text-slate-400 group-hover:text-primary transition-colors" />
-              <div className="text-center">
-                <p className="text-sm font-bold text-slate-700 dark:text-slate-200 group-hover:text-primary transition-colors">
-                  Add More Documents
-                </p>
-                <p className="text-xs text-slate-500">CAD, Footprint SVG, ZIP, TXT, etc.</p>
-              </div>
-            </div>
-            <input
-              type="file"
-              hidden
+            <Label>Additional CAD / Docs</Label>
+            <FileUploadZone
               multiple
-              ref={additionalFilesRef}
-              onChange={(e) => handleMultipleFiles(e, setAdditionalFiles)}
+              icon={<FilePlus className="w-5 h-5" />}
+              title="Add CAD / Footprint Files"
+              subtitle="STEP, KiCad/EasyEDA SVG, ZIP, application notes"
+              className="min-h-[126px] p-4"
+              onFilesSelected={(files) =>
+                setAdditionalFiles((prev) => [...prev, ...files])
+              }
             />
-
             {additionalFiles.length > 0 && (
               <div className="flex flex-col gap-2 mt-1 max-h-36 overflow-y-auto pr-1">
                 {additionalFiles.map((file, idx) => (
                   <div
                     key={idx}
-                    className="flex items-center justify-between bg-slate-100 dark:bg-slate-800 p-2 rounded-lg border border-slate-200 dark:border-slate-700"
+                    className="flex items-center justify-between bg-slate-50 dark:bg-[#080d1a] p-2 rounded-xl border border-slate-200 dark:border-white/10"
                   >
                     <div className="flex items-center gap-2 overflow-hidden">
-                      <FileText className="w-4 h-4 text-slate-400 shrink-0" />
-                      <span className="text-xs truncate">{file.name}</span>
+                      <FileText className="w-4 h-4 text-cyan-500 shrink-0" />
+                      <span className="text-xs font-mono truncate">
+                        {file.name}
+                      </span>
                     </div>
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        removeMultipleFile(idx, setAdditionalFiles);
-                      }}
-                      className="text-slate-400 hover:text-red-500 p-1 transition-colors cursor-pointer"
+                      onClick={() => removeMultipleFile(idx, setAdditionalFiles)}
+                      className="text-slate-400 hover:text-rose-500 p-1 transition-colors cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -626,23 +579,20 @@ export const StepSpecs: React.FC<StepSpecsProps> = ({
         </div>
 
         {/* Reference URL */}
-        <div className="pt-2">
-          <label htmlFor="component-reference-url" className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-            Reference / Product URL
-          </label>
-          <div className="mt-1.5 flex rounded-xl shadow-sm focus-within:ring-4 focus-within:ring-primary/20 focus-within:border-primary transition-all border border-slate-200 dark:border-slate-700 overflow-hidden">
-            <input
-              id="component-reference-url"
-              name="referenceUrl"
-              value={formData.referenceUrl}
-              onChange={onInputChange}
-              className="form-input flex-1 block w-full border-none bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-0 text-sm h-11 px-4 outline-none"
-              placeholder="https://www.lcsc.com/product-detail/... or https://www.mouser.com/..."
-              type="text"
-            />
-          </div>
-        </div>
-      </section>
+        <LabelInputContainer className="pt-1">
+          <Label htmlFor="component-reference-url">
+            Supplier / Product URL
+          </Label>
+          <Input
+            id="component-reference-url"
+            name="referenceUrl"
+            mono
+            value={formData.referenceUrl}
+            onChange={onInputChange}
+            placeholder="https://www.lcsc.com/product-detail/... or https://www.mouser.com/..."
+          />
+        </LabelInputContainer>
+      </CardSpotlight>
     </div>
   );
 };

@@ -1,43 +1,116 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
-@import url('https://fonts.googleapis.com/css2?family=VT323&display=swap');
-@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;700;900&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Orbitron:wght@400;500;700;900&family=VT323&display=swap');
 @import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --color-primary: var(--primary);
   --color-background-light: var(--bg-light);
   --color-background-dark: var(--bg-dark);
-  --font-display: var(--font-display);
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: var(--font-display-family);
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --animate-spotlight: spotlight 2s ease 0.35s 1 forwards;
+  --animate-shimmer: shimmer 2.5s linear infinite;
 }
 
-:root, :root[data-theme="modern"] {
-  --primary: #1e94f6; /* Modern Blue */
-  --bg-light: #f5f7f8;
-  --bg-dark: #101a22;
-  --font-display: "Inter", sans-serif;
+:root,
+:root[data-theme="modern"] {
+  --primary: #0ea5e9;
+  --primary-glow: rgba(14, 165, 233, 0.35);
+  --bg-light: #f8fafc;
+  --bg-dark: #060913;
+  --surface-dark: #0c1222;
+  --font-display-family: "Inter", ui-sans-serif, system-ui, sans-serif;
 }
 
 :root[data-theme="retro"] {
-  --primary: #d97706; /* Amber */
-  --bg-light: #fef3c7; /* Warm retro yellow */
-  --bg-dark: #292524; /* Dark stone */
-  --font-display: "VT323", monospace;
+  --primary: #f59e0b;
+  --primary-glow: rgba(245, 158, 11, 0.35);
+  --bg-light: #fef3c7;
+  --bg-dark: #181411;
+  --surface-dark: #231e1a;
+  --font-display-family: "VT323", monospace;
 }
 
 :root[data-theme="neon"] {
-  --primary: #00ff9f; /* Bright cyan/green */
-  --bg-light: #170b29; /* Dark purple */
-  --bg-dark: #0a0412; /* Very dark purple */
-  --font-display: "Orbitron", sans-serif;
+  --primary: #10b981;
+  --primary-glow: rgba(16, 185, 129, 0.4);
+  --bg-light: #f0fdf4;
+  --bg-dark: #050811;
+  --surface-dark: #0b1120;
+  --font-display-family: "Orbitron", sans-serif;
+}
+
+@keyframes spotlight {
+  0% {
+    opacity: 0;
+    transform: translate(-72%, -62%) scale(0.5);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -40%) scale(1);
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+html {
+  color-scheme: light;
+  scroll-behavior: smooth;
+}
+
+html.dark {
+  color-scheme: dark;
 }
 
 body {
-  font-family: var(--font-display);
+  font-family: var(--font-display-family);
+  caret-color: var(--primary);
+  background-color: var(--bg-light);
+  color: #0f172a;
+}
+
+html.dark body {
+  background-color: var(--bg-dark);
+  color: #f8fafc;
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom precision scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(14, 165, 233, 0.5);
 }
 
 .hide-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
 .hide-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
@@ -46,4 +119,40 @@ body {
 .responsive-barcode svg {
   max-width: 100% !important;
   height: auto !important;
+}
+
+/* Aceternity UI Dot & Grid background utilities for Tailwind v4 */
+.bg-dot-pattern {
+  background-image: radial-gradient(rgba(15, 23, 42, 0.14) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.dark .bg-dot-pattern {
+  background-image: radial-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.bg-grid-pattern {
+  background-size: 36px 36px;
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.05) 1px, transparent 1px);
+}
+
+.dark .bg-grid-pattern {
+  background-size: 36px 36px;
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -62,6 +62,9 @@ import {
   buildWsUrl
 } from "../../lib/scannerSocket";
 import { MobileBatchBagScanner } from "./MobileBatchBagScanner";
+import { GradientPillButton } from "../ui/gradient-pill-button";
+import { TechBadge } from "../ui/tech-badge";
+import { AmbientBackground } from "../ui/grid-and-dot-background";
 
 export const ORDER_IMPORT_STORAGE_KEY = "electrostock_lcsc_order_import_v1";
 const SCANNER_SESSION_KEY = "electrostock_scanner_session_id";
@@ -134,12 +137,12 @@ const OrderImportCard = React.memo<OrderImportCardProps>(
     return (
       <div
         onClick={() => onSelectRow(row.id)}
-        className={`p-4 rounded-2xl border transition-all flex flex-col justify-between gap-3.5 cursor-pointer ${
+        className={`p-4 rounded-2xl border transition-all flex flex-col justify-between gap-3.5 cursor-pointer backdrop-blur-md ${
           isImported
-            ? "bg-emerald-500/5 border-emerald-500/30 opacity-75"
+            ? "bg-emerald-500/8 border-emerald-500/35 opacity-80"
             : isPairingActive
-            ? "bg-primary/5 dark:bg-primary/10 border-primary ring-2 ring-primary/20 shadow-md"
-            : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 shadow-sm"
+            ? "bg-cyan-500/8 dark:bg-cyan-500/12 border-cyan-500/60 dark:border-cyan-400/60 ring-2 ring-cyan-400/20 shadow-[0_8px_30px_-8px_rgba(14,165,233,0.28)]"
+            : "bg-white/90 dark:bg-[#0c1222]/90 border-slate-200/80 dark:border-white/10 hover:border-cyan-500/35 dark:hover:border-cyan-400/30 shadow-sm"
         }`}
       >
         {/* Card Header: Checkbox, Thumbnail, LCSC C-Code, Name, Import Button */}
@@ -151,12 +154,12 @@ const OrderImportCard = React.memo<OrderImportCardProps>(
               disabled={isImported}
               onClick={(e) => e.stopPropagation()}
               onChange={(e) => onUpdateRow(row.id, { selected: e.target.checked })}
-              className="mt-1.5 w-4 h-4 rounded border-slate-300 text-primary focus:ring-primary shrink-0"
+              className="mt-1.5 w-4 h-4 rounded border-slate-300 dark:border-white/20 text-cyan-500 focus:ring-cyan-400 shrink-0 accent-cyan-500"
             />
 
-            <div className="w-14 h-14 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 overflow-hidden shrink-0 flex items-center justify-center">
+            <div className="w-14 h-14 rounded-xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-white/10 overflow-hidden shrink-0 flex items-center justify-center">
               {row.lookupStatus === "loading" ? (
-                <Loader2 className="w-5 h-5 text-primary animate-spin" />
+                <Loader2 className="w-5 h-5 text-cyan-500 animate-spin" />
               ) : row.thumbnailUrl ? (
                 <img
                   src={row.thumbnailUrl}
@@ -167,35 +170,36 @@ const OrderImportCard = React.memo<OrderImportCardProps>(
                   className="w-full h-full object-contain p-0.5"
                 />
               ) : (
-                <ImageIcon className="w-5 h-5 text-slate-300" />
+                <ImageIcon className="w-5 h-5 text-slate-300 dark:text-slate-600" />
               )}
             </div>
 
             <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="px-2.5 py-0.5 rounded-md bg-primary/10 text-primary font-mono font-extrabold text-xs">
+                <TechBadge tone="cyan" mono>
                   {row.lcscPartNumber || "N/A"}
-                </span>
+                </TechBadge>
                 {row.url && (
                   <a
                     href={row.url}
                     target="_blank"
                     rel="noreferrer"
                     onClick={(e) => e.stopPropagation()}
-                    className="text-slate-400 hover:text-primary"
+                    className="text-slate-400 hover:text-cyan-400 transition-colors"
                     title="Voir sur LCSC"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 )}
                 {row.imageUrls.length > 0 && (
-                  <span
-                    className="px-2 py-0.5 rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 text-xs font-bold flex items-center gap-1"
+                  <TechBadge
+                    tone="indigo"
+                    mono
                     title={`${row.imageUrls.length} photo(s) haute résolution`}
                   >
                     <ImageIcon className="w-3 h-3" />
                     {row.imageUrls.length}
-                  </span>
+                  </TechBadge>
                 )}
                 {row.datasheetUrl && (
                   <a
@@ -203,11 +207,12 @@ const OrderImportCard = React.memo<OrderImportCardProps>(
                     target="_blank"
                     rel="noreferrer"
                     onClick={(e) => e.stopPropagation()}
-                    className="px-2 py-0.5 rounded-md bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-bold flex items-center gap-1 hover:underline"
                     title="Ouvrir le Datasheet PDF officiel"
                   >
-                    <FileText className="w-3 h-3" />
-                    PDF
+                    <TechBadge tone="red" className="hover:brightness-110">
+                      <FileText className="w-3 h-3" />
+                      PDF
+                    </TechBadge>
                   </a>
                 )}
                 <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
@@ -221,31 +226,31 @@ const OrderImportCard = React.memo<OrderImportCardProps>(
                 disabled={isImported}
                 onClick={(e) => e.stopPropagation()}
                 onChange={(e) => onUpdateRow(row.id, { name: e.target.value })}
-                className="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 font-bold text-slate-900 dark:text-white text-sm"
+                className="w-full px-3 py-1.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/90 dark:bg-slate-900/80 font-mono font-bold text-slate-900 dark:text-white text-sm focus:border-cyan-400 outline-none transition-colors"
               />
             </div>
           </div>
 
           <div onClick={(e) => e.stopPropagation()} className="shrink-0">
             {row.importStatus === "imported" ? (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-bold text-xs">
-                <CheckCircle2 className="w-4 h-4" />
+              <TechBadge tone="emerald" size="sm" dot>
                 Importé
-              </span>
+              </TechBadge>
             ) : row.importStatus === "importing" ? (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-primary/10 text-primary font-bold text-xs">
-                <Loader2 className="w-4 h-4 animate-spin" />
+              <TechBadge tone="cyan" size="sm">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 Import...
-              </span>
+              </TechBadge>
             ) : (
-              <button
+              <GradientPillButton
                 type="button"
+                variant="secondary"
+                size="xs"
                 disabled={isImportingBatch}
                 onClick={() => onImportSingle(row)}
-                className="px-3.5 py-2 rounded-xl bg-primary/10 text-primary hover:bg-primary hover:text-white font-bold text-xs sm:text-sm transition-all cursor-pointer"
               >
                 Importer
-              </button>
+              </GradientPillButton>
             )}
           </div>
         </div>
@@ -279,7 +284,7 @@ const OrderImportCard = React.memo<OrderImportCardProps>(
                   ? "border-emerald-500/60 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                   : isPairingActive
                   ? "border-amber-500 ring-2 ring-amber-500/20 bg-white dark:bg-slate-900"
-                  : "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80"
+                  : "border-slate-200/80 dark:border-white/10 bg-slate-50/90 dark:bg-slate-900/80 focus:border-cyan-400"
               }`}
             />
           </div>
@@ -294,7 +299,7 @@ const OrderImportCard = React.memo<OrderImportCardProps>(
               onChange={(e) =>
                 onUpdateRow(row.id, { quantity: Number(e.target.value) || 0 })
               }
-              className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 font-mono font-bold text-sm"
+              className="w-full px-2.5 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/90 dark:bg-slate-900/80 font-mono font-bold text-sm focus:border-cyan-400 outline-none"
             />
           </div>
 
@@ -313,7 +318,7 @@ const OrderImportCard = React.memo<OrderImportCardProps>(
               }
               placeholder="0.00"
               title={lineTotal > 0 ? `Total ligne: €${lineTotal.toFixed(2)}` : undefined}
-              className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 font-mono text-sm"
+              className="w-full px-2.5 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/90 dark:bg-slate-900/80 font-mono text-sm focus:border-cyan-400 outline-none"
             />
           </div>
         </div>
@@ -321,7 +326,7 @@ const OrderImportCard = React.memo<OrderImportCardProps>(
         {/* Category, Package & Storage Box Selectors */}
         <div
           onClick={(e) => e.stopPropagation()}
-          className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80"
+          className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-200/60 dark:border-white/8"
         >
           <select
             value={row.categoryId}
@@ -333,7 +338,7 @@ const OrderImportCard = React.memo<OrderImportCardProps>(
                 proposedSubcategory: undefined
               })
             }
-            className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs font-semibold truncate"
+            className="px-2.5 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/90 dark:bg-slate-900/80 text-xs font-semibold truncate focus:border-cyan-400 outline-none"
           >
             {row.proposedCategory && (
               <option value={row.categoryId}>
@@ -358,7 +363,7 @@ const OrderImportCard = React.memo<OrderImportCardProps>(
                 proposedPackage: undefined
               })
             }
-            className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs font-mono font-semibold truncate"
+            className="px-2.5 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/90 dark:bg-slate-900/80 text-xs font-mono font-semibold truncate focus:border-cyan-400 outline-none"
           >
             {row.proposedPackage && (
               <option value={row.packageId}>
@@ -376,7 +381,7 @@ const OrderImportCard = React.memo<OrderImportCardProps>(
             value={row.locationId}
             disabled={isImported}
             onChange={(e) => onUpdateRow(row.id, { locationId: e.target.value })}
-            className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs font-semibold truncate"
+            className="px-2.5 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/90 dark:bg-slate-900/80 text-xs font-mono font-semibold truncate focus:border-cyan-400 outline-none"
           >
             {locations.map((loc) => (
               <option key={loc.id} value={loc.id}>
@@ -1388,22 +1393,24 @@ export const LcscOrderImportModal: React.FC<LcscOrderImportModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 w-screen h-screen bg-white dark:bg-slate-950 flex flex-col overflow-hidden animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-50 w-screen h-screen bg-[#f8fafc] dark:bg-[#060913] flex flex-col overflow-hidden animate-in fade-in duration-150">
+      <AmbientBackground variant="dots" />
+
       {/* Full-Screen Header */}
-      <div className="px-4 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-50/90 dark:bg-slate-900/80 shrink-0">
+      <div className="relative z-10 px-4 sm:px-6 py-3.5 border-b border-slate-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-3 bg-white/85 dark:bg-[#090e1c]/90 backdrop-blur-xl shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/20 to-indigo-500/20 border border-cyan-400/30 text-cyan-600 dark:text-cyan-300 flex items-center justify-center shrink-0">
             <FileSpreadsheet className="w-5 h-5" />
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-base sm:text-xl font-extrabold text-slate-900 dark:text-white truncate">
+              <h3 className="text-base sm:text-xl font-extrabold text-slate-900 dark:text-white truncate tracking-tight">
                 Importation de commande LCSC (CSV)
               </h3>
               {fileName && (
-                <span className="px-2.5 py-0.5 rounded-lg text-xs font-mono font-bold bg-primary/10 text-primary border border-primary/20 truncate max-w-[220px] sm:max-w-xs">
+                <TechBadge tone="cyan" mono className="truncate max-w-[220px] sm:max-w-xs">
                   {fileName}
-                </span>
+                </TechBadge>
               )}
             </div>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 hidden sm:block">
@@ -1414,65 +1421,69 @@ export const LcscOrderImportModal: React.FC<LcscOrderImportModalProps> = ({
 
         <div className="flex items-center gap-2 shrink-0">
           {step === "recap" && (
-            <button
+            <GradientPillButton
               type="button"
+              variant="emerald"
+              size="sm"
               onClick={handleSaveForLaterManual}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white text-xs sm:text-sm font-bold border border-emerald-500/25 transition-all cursor-pointer"
               title="Sauvegarder cette liste dans le navigateur pour continuer plus tard"
             >
               <Save className="w-4 h-4 shrink-0" />
               <span className="hidden sm:inline">Sauvegarder pour plus tard</span>
               <span className="sm:hidden">Sauvegarder</span>
-            </button>
+            </GradientPillButton>
           )}
-          <button
+          <GradientPillButton
             type="button"
+            variant="secondary"
+            size="sm"
             onClick={onClose}
-            className="flex items-center gap-1.5 px-3 py-2 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl bg-slate-200/70 dark:bg-slate-800 hover:bg-slate-300/70 dark:hover:bg-slate-700 text-xs sm:text-sm font-bold transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
             <span className="hidden xs:inline">Fermer</span>
-          </button>
+          </GradientPillButton>
         </div>
       </div>
 
       {/* Main Content Area (single natural vertical scroll, no nested scrollbars or horizontal tables) */}
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-4 sm:p-6 space-y-6">
+      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-4 sm:p-6 space-y-6">
         {/* STEP 1: UPLOAD CSV OR RESUME SAVED SESSION */}
         {step === "upload" && (
           <div className="max-w-4xl mx-auto w-full space-y-6 py-4 sm:py-8">
             {savedSessionMeta && (
-              <div className="p-5 sm:p-6 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="p-5 sm:p-6 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 backdrop-blur-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-start sm:items-center gap-4">
-                  <div className="w-12 h-12 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                  <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shrink-0 shadow-lg shadow-emerald-500/25">
                     <FolderOpen className="w-6 h-6" />
                   </div>
                   <div>
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-                      Liste d'import sauvegardée dans le navigateur
-                    </span>
-                    <h4 className="text-lg font-bold text-slate-900 dark:text-white mt-0.5">
+                    <TechBadge tone="emerald" dot pulseDot>
+                      Session sauvegardée dans le navigateur
+                    </TechBadge>
+                    <h4 className="text-lg font-bold text-slate-900 dark:text-white mt-1.5 font-mono">
                       {savedSessionMeta.fileName}
                     </h4>
                     <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
-                      {savedSessionMeta.count} composants • {savedSessionMeta.scannedCount} sachet(s) X... associé(s) • Sauvegardé le{" "}
+                      <span className="font-mono font-semibold">{savedSessionMeta.count}</span> composants •{" "}
+                      <span className="font-mono font-semibold">{savedSessionMeta.scannedCount}</span> sachet(s) X... associé(s) •{" "}
                       {new Date(savedSessionMeta.savedAt).toLocaleString()}
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2.5 self-end sm:self-center">
-                  <button
+                  <GradientPillButton
                     type="button"
+                    variant="emerald"
+                    size="md"
                     onClick={handleResumeSavedSession}
-                    className="px-5 py-3 rounded-xl bg-emerald-600 text-white text-sm font-bold hover:brightness-110 transition-all flex items-center gap-2 shadow-md cursor-pointer"
                   >
                     <FolderOpen className="w-4 h-4" />
                     <span>Reprendre la liste</span>
-                  </button>
+                  </GradientPillButton>
                   <button
                     type="button"
                     onClick={handleClearSavedSession}
-                    className="p-3 rounded-xl bg-white dark:bg-slate-800 text-slate-500 hover:text-red-500 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+                    className="p-3 rounded-full bg-white/90 dark:bg-slate-900/80 text-slate-500 hover:text-rose-500 border border-slate-200 dark:border-white/10 transition-colors cursor-pointer"
                     title="Supprimer la sauvegarde"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -1490,21 +1501,23 @@ export const LcscOrderImportModal: React.FC<LcscOrderImportModalProps> = ({
                   handleFileChange(e.dataTransfer.files[0]);
                 }
               }}
-              className="border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-primary bg-slate-50/70 dark:bg-slate-900/50 hover:bg-primary/5 rounded-2xl p-8 sm:p-16 text-center transition-all cursor-pointer group"
+              className="relative overflow-hidden border border-dashed border-slate-300 dark:border-cyan-500/30 hover:border-cyan-400 bg-white/80 dark:bg-[#0c1222]/85 hover:bg-cyan-500/5 rounded-3xl p-8 sm:p-16 text-center transition-all cursor-pointer group backdrop-blur-xl shadow-sm"
             >
-              <div className="w-16 h-16 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto mb-5 group-hover:scale-105 transition-transform">
+              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-cyan-500/20 to-indigo-500/20 border border-cyan-400/30 text-cyan-600 dark:text-cyan-300 flex items-center justify-center mx-auto mb-5 group-hover:scale-105 transition-transform">
                 <UploadCloud className="w-8 h-8" />
               </div>
-              <h4 className="text-xl font-bold text-slate-900 dark:text-white">
+              <h4 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
                 Sélectionnez ou glissez votre fichier CSV de commande LCSC
               </h4>
               <p className="text-sm sm:text-base text-slate-500 dark:text-slate-400 mt-2 max-w-xl mx-auto">
-                Compatible avec les exports de commandes LCSC (ex: <code className="font-mono text-sm">LCSC__WM2610220039_....csv</code>) et les fichiers BOM CSV.
+                Compatible avec les exports de commandes LCSC (ex: <code className="font-mono text-sm text-cyan-600 dark:text-cyan-300">LCSC__WM2610220039_....csv</code>) et les fichiers BOM CSV.
               </p>
-              <span className="mt-6 inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-primary text-white text-sm font-bold shadow-lg shadow-primary/20">
-                <FileSpreadsheet className="w-4 h-4" />
-                <span>Choisir un fichier .CSV</span>
-              </span>
+              <div className="mt-6">
+                <span className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-gradient-to-r from-cyan-500 via-sky-500 to-indigo-600 text-white text-sm font-semibold shadow-[0_8px_24px_-6px_rgba(14,165,233,0.5),inset_0_1px_0_0_rgba(255,255,255,0.4)]">
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>Choisir un fichier .CSV</span>
+                </span>
+              </div>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1525,7 +1538,7 @@ export const LcscOrderImportModal: React.FC<LcscOrderImportModalProps> = ({
           <div className="max-w-7xl mx-auto w-full space-y-6">
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {/* Column Mapping Selectors */}
-              <div className="lg:col-span-2 bg-slate-50 dark:bg-slate-900/60 p-5 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-5">
+              <div className="lg:col-span-2 bg-white/85 dark:bg-[#0c1222]/90 backdrop-blur-xl p-5 sm:p-6 rounded-2xl border border-slate-200/80 dark:border-white/10 space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h4 className="text-base font-bold text-slate-900 dark:text-white">
@@ -1535,13 +1548,14 @@ export const LcscOrderImportModal: React.FC<LcscOrderImportModalProps> = ({
                       Vérifiez ou ajustez les colonnes associées à chaque champ
                     </p>
                   </div>
-                  <button
+                  <GradientPillButton
                     type="button"
+                    variant="secondary"
+                    size="xs"
                     onClick={() => setStep("upload")}
-                    className="text-sm font-semibold text-primary hover:underline cursor-pointer"
                   >
                     Changer de fichier CSV
-                  </button>
+                  </GradientPillButton>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
@@ -1614,7 +1628,7 @@ export const LcscOrderImportModal: React.FC<LcscOrderImportModalProps> = ({
               </div>
 
               {/* Options: AI Generation & Default Storage Box */}
-              <div className="bg-slate-50 dark:bg-slate-900/60 p-5 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col justify-between space-y-5">
+              <div className="bg-white/85 dark:bg-[#0c1222]/90 backdrop-blur-xl p-5 sm:p-6 rounded-2xl border border-slate-200/80 dark:border-white/10 flex flex-col justify-between space-y-5">
                 <div className="space-y-4">
                   <h4 className="text-base font-bold text-slate-900 dark:text-white">
                     2. Options d'importation
@@ -1623,13 +1637,13 @@ export const LcscOrderImportModal: React.FC<LcscOrderImportModalProps> = ({
                   {/* Default Storage Location */}
                   <div className="flex flex-col gap-1.5">
                     <label className="text-sm font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                      <MapPin className="w-4 h-4 text-primary" />
+                      <MapPin className="w-4 h-4 text-cyan-500" />
                       Emplacement de stockage par défaut
                     </label>
                     <select
                       value={globalLocationId}
                       onChange={(e) => setGlobalLocationId(e.target.value)}
-                      className={`h-11 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-semibold text-slate-900 dark:text-white ${focusClasses}`}
+                      className={`h-11 px-3 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 text-sm font-mono font-semibold text-slate-900 dark:text-white ${focusClasses}`}
                     >
                       <option value="">-- Sélectionner une boîte --</option>
                       {locations.map((loc) => (
@@ -1642,16 +1656,16 @@ export const LcscOrderImportModal: React.FC<LcscOrderImportModalProps> = ({
 
                   {/* AI Toggle */}
                   {enableAiSuggestions && (
-                    <label className="flex items-start gap-3 p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 cursor-pointer hover:border-primary transition-colors">
+                    <label className="flex items-start gap-3 p-4 rounded-xl bg-slate-50/80 dark:bg-slate-900/80 border border-slate-200 dark:border-white/10 cursor-pointer hover:border-cyan-400/50 transition-colors">
                       <input
                         type="checkbox"
                         checked={useAi}
                         onChange={(e) => setUseAi(e.target.checked)}
-                        className="mt-1 w-4 h-4 rounded border-slate-300 text-primary focus:ring-primary"
+                        className="mt-1 w-4 h-4 rounded border-slate-300 text-cyan-500 focus:ring-cyan-400 accent-cyan-500"
                       />
                       <div className="text-sm">
                         <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                          <Sparkles className="w-4 h-4 text-primary shrink-0" />
+                          <Sparkles className="w-4 h-4 text-cyan-500 shrink-0" />
                           Activer l'IA (Catégories, Boîtiers & Mots-clés)
                         </span>
                         <p className="text-xs text-slate-500 mt-1">
@@ -1662,15 +1676,17 @@ export const LcscOrderImportModal: React.FC<LcscOrderImportModalProps> = ({
                   )}
                 </div>
 
-                <button
+                <GradientPillButton
                   type="button"
+                  variant="primary"
+                  size="lg"
                   onClick={handleStartBatchLookup}
-                  className="w-full py-3.5 px-4 rounded-xl bg-primary text-white text-sm sm:text-base font-bold shadow-lg shadow-primary/20 hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full"
                 >
                   <Search className="w-4 h-4 shrink-0" />
                   <span>Rechercher les {csvRows.length} composants sur LCSC</span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
-                </button>
+                </GradientPillButton>
               </div>
             </div>
 
@@ -2120,8 +2136,8 @@ export const LcscOrderImportModal: React.FC<LcscOrderImportModalProps> = ({
       </div>
 
       {/* Full-Screen Footer */}
-      <div className="px-4 sm:px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="text-xs sm:text-sm text-slate-500 hidden md:block">
+      <div className="relative z-10 px-4 sm:px-6 py-3.5 border-t border-slate-200/80 dark:border-white/10 bg-white/85 dark:bg-[#090e1c]/90 backdrop-blur-xl flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 hidden md:block">
           {step === "recap" && (
             <span>
               Sauvegarde automatique active dans le navigateur — vous pouvez fermer et reprendre à tout moment.
@@ -2130,32 +2146,35 @@ export const LcscOrderImportModal: React.FC<LcscOrderImportModalProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2.5 w-full md:w-auto">
-          <button
+          <GradientPillButton
             type="button"
+            variant="secondary"
+            size="md"
             onClick={onClose}
-            className="px-4 py-2.5 rounded-xl bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs sm:text-sm font-bold hover:bg-slate-300/70 dark:hover:bg-slate-700 transition-colors cursor-pointer"
           >
             Fermer
-          </button>
+          </GradientPillButton>
 
           {step === "recap" && scannedReadyItems.length > 0 && (
-            <button
+            <GradientPillButton
               type="button"
+              variant="amber"
+              size="md"
               disabled={isImportingBatch}
               onClick={() => importItemsToDirectus(scannedReadyItems)}
-              className="px-4 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs sm:text-sm font-extrabold hover:brightness-110 transition-all flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-50"
             >
               <Barcode className="w-4 h-4 shrink-0" />
               <span>Importer les sachets scannés ({scannedReadyItems.length})</span>
-            </button>
+            </GradientPillButton>
           )}
 
           {step === "recap" && (
-            <button
+            <GradientPillButton
               type="button"
+              variant="primary"
+              size="md"
               disabled={isImportingBatch || selectedReadyItems.length === 0}
               onClick={() => importItemsToDirectus(selectedReadyItems)}
-              className="px-5 py-2.5 rounded-xl bg-primary text-white text-xs sm:text-sm font-extrabold shadow-lg shadow-primary/20 hover:brightness-110 transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
             >
               {isImportingBatch ? (
                 <>
@@ -2170,7 +2189,7 @@ export const LcscOrderImportModal: React.FC<LcscOrderImportModalProps> = ({
                   <span>Importer la sélection ({selectedReadyItems.length} composants)</span>
                 </>
               )}
-            </button>
+            </GradientPillButton>
           )}
         </div>
       </div>

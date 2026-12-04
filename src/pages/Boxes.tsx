@@ -1,18 +1,26 @@
 import { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
 import { motion } from "motion/react";
-import { 
-  Plus, 
-  Search, 
-  Edit2, 
-  Trash2, 
-  Loader2, 
+import {
+  Plus,
+  Edit2,
+  Trash2,
+  Loader2,
   Warehouse,
-  X,
-  Save
+  Save,
+  AlertTriangle,
+  ArrowRight,
 } from "lucide-react";
 import { toast } from "sonner";
 import { directus, Box } from "../lib/directus";
 import { readItems, createItem, updateItem, deleteItem } from "@directus/sdk";
+import { CardSpotlight } from "../components/ui/card-spotlight";
+import { GradientPillButton } from "../components/ui/gradient-pill-button";
+import { TechBadge } from "../components/ui/tech-badge";
+import { PlaceholdersAndVanishInput } from "../components/ui/placeholders-and-vanish-input";
+import { AnimatedModal } from "../components/ui/animated-modal";
+import { Input, Textarea } from "../components/ui/input";
+import { Label, LabelInputContainer } from "../components/ui/label";
 
 export function Boxes() {
   const [boxes, setBoxes] = useState<Box[]>([]);
@@ -22,21 +30,22 @@ export function Boxes() {
   const [isSaving, setIsSaving] = useState(false);
   const [editingBox, setEditingBox] = useState<Box | null>(null);
   const [deletingBox, setDeletingBox] = useState<Box | null>(null);
-  
-  // Form State
+
   const [formData, setFormData] = useState({
     name: "",
     description: "",
-    unique_id: ""
+    unique_id: "",
   });
 
   const fetchBoxes = async () => {
     try {
       setIsLoading(true);
-      const data = await directus.request(readItems('boxes', {
-        sort: ['name'],
-        limit: -1
-      }));
+      const data = await directus.request(
+        readItems("boxes", {
+          sort: ["name"],
+          limit: -1,
+        })
+      );
       setBoxes(data as Box[]);
     } catch (error) {
       console.error("Error fetching boxes:", error);
@@ -56,14 +65,14 @@ export function Boxes() {
       setFormData({
         name: box.name,
         description: box.description || "",
-        unique_id: box.unique_id || ""
+        unique_id: box.unique_id || "",
       });
     } else {
       setEditingBox(null);
       setFormData({
         name: "",
         description: "",
-        unique_id: ""
+        unique_id: "",
       });
     }
     setIsModalOpen(true);
@@ -76,22 +85,22 @@ export function Boxes() {
   };
 
   const handleSave = async () => {
-    if (!formData.name) {
+    if (!formData.name.trim()) {
       toast.error("Name is required");
       return;
     }
 
     try {
       setIsSaving(true);
-      
+
       if (editingBox) {
-        await directus.request(updateItem('boxes', editingBox.id, formData));
+        await directus.request(updateItem("boxes", editingBox.id, formData));
         toast.success("Box updated successfully");
       } else {
-        await directus.request(createItem('boxes', formData));
+        await directus.request(createItem("boxes", formData));
         toast.success("Box created successfully");
       }
-      
+
       await fetchBoxes();
       handleCloseModal();
     } catch (error) {
@@ -110,7 +119,7 @@ export function Boxes() {
     if (!deletingBox) return;
 
     try {
-      await directus.request(deleteItem('boxes', deletingBox.id));
+      await directus.request(deleteItem("boxes", deletingBox.id));
       toast.success("Box deleted successfully");
       await fetchBoxes();
       setDeletingBox(null);
@@ -120,188 +129,299 @@ export function Boxes() {
     }
   };
 
-  const filteredBoxes = boxes.filter(box => 
-    box.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (box.description && box.description.toLowerCase().includes(searchQuery.toLowerCase())) ||
-    (box.unique_id && box.unique_id.toLowerCase().includes(searchQuery.toLowerCase()))
+  const filteredBoxes = boxes.filter(
+    (box) =>
+      box.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (box.description &&
+        box.description.toLowerCase().includes(searchQuery.toLowerCase())) ||
+      (box.unique_id &&
+        box.unique_id.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
   return (
-    <motion.main 
-      initial={{ opacity: 0, y: 20 }}
+    <motion.main
+      initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.5 }}
-      className="flex-1 max-w-7xl mx-auto w-full px-6 py-8"
+      transition={{ duration: 0.35 }}
+      className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 space-y-6"
     >
       {/* Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4 mb-8">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-3xl font-black tracking-tight">Storage Boxes</h1>
-          <p className="text-slate-500 dark:text-slate-400">
-            Manage your physical storage locations and containers.
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div>
+          <div className="flex items-center gap-3">
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+              Storage Boxes
+            </h1>
+            {!isLoading && (
+              <TechBadge tone="emerald" mono>
+                {boxes.length}
+              </TechBadge>
+            )}
+          </div>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+            Manage physical drawers, SMD binders, ESD bins, and shelf locations.
           </p>
         </div>
-        <button 
+
+        <GradientPillButton
+          variant="primary"
+          size="md"
           onClick={() => handleOpenModal()}
-          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-white font-semibold text-sm hover:brightness-110 transition-all shadow-lg shadow-primary/20"
         >
-          <Plus className="w-5 h-5" /> New Box
-        </button>
+          <Plus className="w-4 h-4" />
+          <span>New Box</span>
+        </GradientPillButton>
       </div>
 
-      {/* Search */}
-      <div className="mb-6 relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-        <input 
+      {/* Aceternity Search */}
+      <div className="max-w-xl">
+        <PlaceholdersAndVanishInput
           value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search boxes..."
-          className="w-full pl-9 pr-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none"
+          onValueChange={setSearchQuery}
+          mono
+          placeholders={[
+            "Search boxes by name or unique ID (BOX-001, BIN-A4)...",
+            "Filter SMD binders, ESD cabinets, or drawers...",
+            "Search physical location descriptions...",
+          ]}
         />
       </div>
 
       {/* Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {isLoading ? (
-          <div className="col-span-full flex justify-center py-12">
-            <Loader2 className="w-8 h-8 animate-spin text-primary" />
+          <div className="col-span-full flex justify-center py-20">
+            <Loader2 className="w-8 h-8 animate-spin text-cyan-500" />
           </div>
         ) : filteredBoxes.length === 0 ? (
-          <div className="col-span-full text-center py-12 text-slate-500">
-            No boxes found.
+          <div className="col-span-full rounded-2xl border border-dashed border-slate-300 dark:border-white/12 bg-white/50 dark:bg-[#0c1222]/50 py-16 text-center">
+            <Warehouse className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+            <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+              No storage boxes found
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Try clearing your filter or create a new physical container.
+            </p>
           </div>
         ) : (
-          filteredBoxes.map(box => (
-            <div key={box.id} className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm hover:border-primary/50 transition-colors group">
-              <div className="flex justify-between items-start mb-3">
-                <div className="flex items-center gap-3">
-                  <div className="size-10 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500">
-                    <Warehouse className="w-5 h-5" />
+          filteredBoxes.map((box) => (
+            <CardSpotlight key={box.id} className="p-5 flex flex-col">
+              <div className="flex flex-col h-full justify-between gap-4">
+                <div>
+                  <div className="flex justify-between items-start gap-3">
+                    <div className="flex items-start gap-3.5 min-w-0">
+                      <div className="size-11 rounded-xl bg-gradient-to-br from-cyan-500/15 to-indigo-500/15 border border-cyan-400/25 flex items-center justify-center text-cyan-600 dark:text-cyan-300 shrink-0">
+                        <Warehouse className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="font-bold text-base text-slate-900 dark:text-white truncate">
+                          {box.name}
+                        </h3>
+                        <div className="mt-1">
+                          <TechBadge
+                            tone={box.unique_id ? "cyan" : "slate"}
+                            mono
+                          >
+                            {box.unique_id || "NO-ID"}
+                          </TechBadge>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex gap-1 opacity-100 sm:opacity-0 sm:group-hover/spotlight:opacity-100 transition-opacity shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenModal(box)}
+                        title="Edit box"
+                        className="size-8 flex items-center justify-center rounded-full hover:bg-slate-100 dark:hover:bg-white/10 text-slate-500 hover:text-cyan-500 dark:hover:text-cyan-300 transition-colors cursor-pointer"
+                      >
+                        <Edit2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => confirmDelete(box)}
+                        title="Delete box"
+                        className="size-8 flex items-center justify-center rounded-full hover:bg-rose-500/10 text-slate-500 hover:text-rose-500 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <h3 className="font-bold text-slate-900 dark:text-white">{box.name}</h3>
-                    <p className="text-xs font-mono text-slate-400">{box.unique_id || "No ID"}</p>
-                  </div>
+
+                  {box.description ? (
+                    <p className="text-sm text-slate-500 dark:text-slate-400 line-clamp-2 mt-3.5 leading-relaxed">
+                      {box.description}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-slate-400 dark:text-slate-500 mt-3.5 italic">
+                      No container notes specified.
+                    </p>
+                  )}
                 </div>
-                <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <button 
-                    onClick={() => handleOpenModal(box)}
-                    className="p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-slate-500 hover:text-primary transition-colors"
+
+                <div className="pt-3 border-t border-slate-200/70 dark:border-white/8 flex items-center justify-between">
+                  <Link
+                    to={`/inventory?location=${box.id}`}
+                    className="text-xs font-semibold text-cyan-600 dark:text-cyan-400 hover:text-cyan-500 inline-flex items-center gap-1.5 group/link"
                   >
-                    <Edit2 className="w-4 h-4" />
-                  </button>
-                  <button 
-                    onClick={() => confirmDelete(box)}
-                    className="p-2 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg text-slate-500 hover:text-red-500 transition-colors"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                    <span>Browse Box Contents</span>
+                    <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover/link:translate-x-0.5" />
+                  </Link>
                 </div>
               </div>
-              {box.description && (
-                <p className="text-sm text-slate-500 dark:text-slate-400 line-clamp-2">
-                  {box.description}
-                </p>
-              )}
-            </div>
+            </CardSpotlight>
           ))
         )}
       </div>
 
       {/* Delete Confirmation Modal */}
-      {deletingBox && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm px-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 max-w-sm w-full shadow-2xl animate-in fade-in zoom-in-95 duration-200">
-            <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-2">Delete Box?</h3>
-            <p className="text-slate-500 dark:text-slate-400 text-sm mb-6">
-              Are you sure you want to delete <strong>{deletingBox.name}</strong>?
+      <AnimatedModal
+        isOpen={Boolean(deletingBox)}
+        onClose={() => setDeletingBox(null)}
+        showCloseButton
+      >
+        <div className="p-6 space-y-4">
+          <div className="flex items-center gap-3">
+            <div className="size-10 rounded-full bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-500 shrink-0">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                Delete Storage Box?
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Components stored inside will become unassigned.
+              </p>
+            </div>
+          </div>
+
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            Are you sure you want to delete{" "}
+            <strong className="text-slate-900 dark:text-white">
+              {deletingBox?.name}
+            </strong>
+            {deletingBox?.unique_id ? (
+              <span className="font-mono text-cyan-500 ml-1">
+                ({deletingBox.unique_id})
+              </span>
+            ) : null}
+            ?
+          </p>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <GradientPillButton
+              variant="secondary"
+              size="sm"
+              onClick={() => setDeletingBox(null)}
+            >
+              Cancel
+            </GradientPillButton>
+            <GradientPillButton
+              variant="danger"
+              size="sm"
+              onClick={handleDelete}
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Delete</span>
+            </GradientPillButton>
+          </div>
+        </div>
+      </AnimatedModal>
+
+      {/* Create / Edit Modal */}
+      <AnimatedModal
+        isOpen={isModalOpen}
+        onClose={handleCloseModal}
+        showCloseButton
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSave();
+          }}
+        >
+          <div className="px-6 py-5 border-b border-slate-200/80 dark:border-white/10">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+              {editingBox ? "Edit Storage Box" : "New Storage Box"}
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Register a physical bin, drawer, or SMD binder with a unique hardware code.
             </p>
-            <div className="flex gap-3 justify-end">
-              <button
-                onClick={() => setDeletingBox(null)}
-                className="px-4 py-2 rounded-lg text-sm font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleDelete}
-                className="px-4 py-2 rounded-lg text-sm font-bold bg-red-500 text-white hover:bg-red-600 transition-colors shadow-lg shadow-red-500/20"
-              >
-                Delete
-              </button>
-            </div>
           </div>
-        </div>
-      )}
 
-      {/* Modal */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl w-full max-w-md shadow-2xl border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex justify-between items-center p-6 border-b border-slate-100 dark:border-slate-800">
-              <h2 className="text-xl font-bold">{editingBox ? "Edit Box" : "New Box"}</h2>
-              <button onClick={handleCloseModal} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            
-            <div className="p-6 space-y-4">
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Box Name <span className="text-red-500">*</span>
-                </label>
-                <input
-                  value={formData.name}
-                  onChange={(e) => setFormData(prev => ({ ...prev, name: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none"
-                  placeholder="e.g. Storage Bin A1"
-                />
-              </div>
+          <div className="p-6 space-y-4">
+            <LabelInputContainer>
+              <Label htmlFor="box-name">
+                Box Name <span className="text-rose-500">*</span>
+              </Label>
+              <Input
+                id="box-name"
+                autoFocus
+                value={formData.name}
+                onChange={(e) =>
+                  setFormData((prev) => ({ ...prev, name: e.target.value }))
+                }
+                placeholder="e.g. Storage Bin A1, SMD Binder Passives"
+              />
+            </LabelInputContainer>
 
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Unique ID
-                </label>
-                <input
-                  value={formData.unique_id}
-                  onChange={(e) => setFormData(prev => ({ ...prev, unique_id: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none font-mono"
-                  placeholder="e.g. BOX-001"
-                />
-              </div>
+            <LabelInputContainer>
+              <Label htmlFor="box-uid">Unique ID (Monospace)</Label>
+              <Input
+                id="box-uid"
+                mono
+                value={formData.unique_id}
+                onChange={(e) =>
+                  setFormData((prev) => ({
+                    ...prev,
+                    unique_id: e.target.value,
+                  }))
+                }
+                placeholder="e.g. BOX-001"
+              />
+            </LabelInputContainer>
 
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Description
-                </label>
-                <textarea
-                  value={formData.description}
-                  onChange={(e) => setFormData(prev => ({ ...prev, description: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none min-h-[100px]"
-                  placeholder="Optional description..."
-                />
-              </div>
-            </div>
-
-            <div className="p-6 border-t border-slate-100 dark:border-slate-800 flex justify-end gap-3">
-              <button
-                onClick={handleCloseModal}
-                className="px-4 py-2 rounded-lg text-sm font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleSave}
-                disabled={isSaving}
-                className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-white font-bold text-sm hover:brightness-110 transition-all shadow-lg shadow-primary/20 disabled:opacity-50"
-              >
-                {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                {editingBox ? "Update Box" : "Create Box"}
-              </button>
-            </div>
+            <LabelInputContainer>
+              <Label htmlFor="box-desc">Description</Label>
+              <Textarea
+                id="box-desc"
+                value={formData.description}
+                onChange={(e) =>
+                  setFormData((prev) => ({
+                    ...prev,
+                    description: e.target.value,
+                  }))
+                }
+                placeholder="Shelf row, compartment layout, or ESD notes..."
+              />
+            </LabelInputContainer>
           </div>
-        </div>
-      )}
+
+          <div className="px-6 py-4 border-t border-slate-200/80 dark:border-white/10 bg-slate-50/60 dark:bg-white/[0.02] flex justify-end gap-2.5">
+            <GradientPillButton
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={handleCloseModal}
+            >
+              Cancel
+            </GradientPillButton>
+            <GradientPillButton
+              type="submit"
+              variant="primary"
+              size="sm"
+              disabled={isSaving}
+            >
+              {isSaving ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Save className="w-4 h-4" />
+              )}
+              <span>{editingBox ? "Update Box" : "Create Box"}</span>
+            </GradientPillButton>
+          </div>
+        </form>
+      </AnimatedModal>
     </motion.main>
   );
 }
