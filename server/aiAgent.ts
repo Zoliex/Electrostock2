@@ -33,6 +33,9 @@ export interface AgentProposal {
   targetCategoryName?: string;
   targetSubcategory?: string;
   affectedCount?: number;
+  targetCount?: number;
+  sourceSamples?: string[];
+  targetSamples?: string[];
 }
 
 export interface AgentDebugLog {
@@ -310,29 +313,54 @@ class LocalAiAgent {
     try {
       const [typesResp, compsResp] = await Promise.all([
         this.directusFetch("/items/components_types?limit=-1"),
-        this.directusFetch("/items/components?fields=id,type&limit=-1"),
+        this.directusFetch("/items/components?fields=id,name,type&limit=-1"),
       ]);
 
       const types: any[] = typesResp?.data || [];
       const comps: any[] = compsResp?.data || [];
 
       const countByType = new Map<number, number>();
+      const samplesByType = new Map<number, string[]>();
       comps.forEach((c) => {
         const tid = typeof c.type === "object" && c.type ? c.type.id : c.type;
-        if (tid) countByType.set(Number(tid), (countByType.get(Number(tid)) || 0) + 1);
+        if (tid) {
+          const numTid = Number(tid);
+          countByType.set(numTid, (countByType.get(numTid) || 0) + 1);
+          const arr = samplesByType.get(numTid) || [];
+          if (arr.length < 4 && c.name) {
+            arr.push(String(c.name));
+            samplesByType.set(numTid, arr);
+          }
+        }
       });
 
-      // Pre-filter similar category pairs in TS so 1.5B model only evaluates plausible candidates
+      // Pre-filter similar category pairs in TS — prioritize SUBCATEGORIES first,
+      // and NEVER merge a parent category (no subcategory) with a specific subcategory!
       const candidatePairs: { a: any; b: any; score: number }[] = [];
       for (let i = 0; i < types.length; i++) {
         for (let j = i + 1; j < types.length; j++) {
           const a = types[i];
           const b = types[j];
-          const labelA = `${a.name} ${a.subcategory || ""}`.trim();
-          const labelB = `${b.name} ${b.subcategory || ""}`.trim();
-          const score = this.stringSimilarity(labelA, labelB);
-          if (score >= 0.48) {
-            candidatePairs.push({ a, b, score });
+          const subA = (a.subcategory || "").trim();
+          const subB = (b.subcategory || "").trim();
+
+          // Rule 1: Never merge a generic parent (empty subcategory) with a specific subcategory
+          if ((subA && !subB) || (!subA && subB)) continue;
+
+          const parentSim = this.stringSimilarity(a.name || "", b.name || "");
+
+          if (subA && subB) {
+            // Both have subcategories: compare subcategory similarity when parent is same/similar
+            if (parentSim < 0.72) continue;
+            const subSim = this.stringSimilarity(subA, subB);
+            if (subSim >= 0.55) {
+              candidatePairs.push({ a, b, score: subSim + 0.25 }); // prioritize subcategory merges
+            }
+          } else {
+            // Both have empty subcategories: only flag very similar parent names (e.g. Resistor vs Resistors)
+            if (parentSim >= 0.78) {
+              candidatePairs.push({ a, b, score: parentSim });
+            }
           }
         }
       }
@@ -356,14 +384,19 @@ class LocalAiAgent {
         const countB = countByType.get(Number(pair.b.id)) || 0;
 
         // Keep the larger category as target by default
-        const [source, target, srcCount] =
-          countA >= countB ? [pair.b, pair.a, countB] : [pair.a, pair.b, countA];
+        const [source, target, srcCount, tgtCount] =
+          countA >= countB
+            ? [pair.b, pair.a, countB, countA]
+            : [pair.a, pair.b, countA, countB];
 
-        const prompt = `Compare these two electronics inventory categories:
-Category A: "${source.name}"${source.subcategory ? ` (subcategory: "${source.subcategory}")` : ""} [${srcCount} items]
-Category B: "${target.name}"${target.subcategory ? ` (subcategory: "${target.subcategory}")` : ""} [${countA >= countB ? countA : countB} items]
+        const srcSamples = samplesByType.get(Number(source.id)) || [];
+        const tgtSamples = samplesByType.get(Number(target.id)) || [];
 
-Are they duplicates or near-identical categories that should be merged?
+        const prompt = `Compare these two electronics inventory categories/subcategories:
+Category A: "${source.name}"${source.subcategory ? ` > "${source.subcategory}"` : ""} [${srcCount} items, examples: ${srcSamples.join(", ") || "none"}]
+Category B: "${target.name}"${target.subcategory ? ` > "${target.subcategory}"` : ""} [${tgtCount} items, examples: ${tgtSamples.join(", ") || "none"}]
+
+Are they true duplicates or spelling variants that should be merged? Say false if they represent distinct types (e.g. Zener vs Schottky, 0805 vs 0603).
 Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason": string (<=15 words)}`;
 
         const started = Date.now();
@@ -409,6 +442,9 @@ Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason
               targetCategoryName: target.name,
               targetSubcategory: target.subcategory || "",
               affectedCount: srcCount,
+              targetCount: tgtCount,
+              sourceSamples: srcSamples,
+              targetSamples: tgtSamples,
             });
           }
         } catch (err: any) {
@@ -552,6 +588,96 @@ Low Stock: ${low.map((c) => `${c.name} (${c.quantity_available})`).join(", ") ||
     });
 
     return { reply, model, durationMs };
+  }
+
+  async streamChatWithQwen(
+    messages: { role: "user" | "assistant"; content: string }[],
+    includeInventoryContext: boolean,
+    onChunk: (token: string) => void
+  ) {
+    const ollama = await getOllamaStatus();
+    if (!ollama.available) throw new Error("Local Ollama is offline");
+    const model = ollama.model || DEFAULT_OLLAMA_MODEL;
+
+    let systemPrompt =
+      "You are Qwen, a helpful electronics hardware & inventory assistant running locally on an ElectroStock Raspberry Pi 4. Answer concisely in the user's language (French or English).";
+
+    if (includeInventoryContext) {
+      try {
+        const [compsResp, typesResp] = await Promise.all([
+          this.directusFetch("/items/components?fields=id,name,quantity_available,value,unit&limit=40&sort=-id"),
+          this.directusFetch("/items/components_types?fields=id,name,subcategory&limit=30"),
+        ]);
+        const comps: any[] = compsResp?.data || [];
+        const types: any[] = typesResp?.data || [];
+        const low = comps.filter((c) => (c.quantity_available || 0) <= 5).slice(0, 8);
+        systemPrompt += `\n\nLive Inventory Snapshot (recent 40 items shown):
+Categories: ${types.map((t) => t.name + (t.subcategory ? `/${t.subcategory}` : "")).join(", ")}
+Recent Parts: ${comps.slice(0, 20).map((c) => `${c.name}${c.value ? ` (${c.value}${c.unit || ""})` : ""} [qty:${c.quantity_available}]`).join("; ")}
+Low Stock: ${low.map((c) => `${c.name} (${c.quantity_available})`).join(", ") || "None"}`;
+      } catch {
+        // Ignore context fetch errors
+      }
+    }
+
+    const started = Date.now();
+    const res = await fetch(`${DEFAULT_OLLAMA_URL}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        stream: true,
+        keep_alive: "10m",
+        options: { temperature: 0.4, num_predict: 450 },
+        messages: [{ role: "system", content: systemPrompt }, ...messages],
+      }),
+    });
+
+    if (!res.ok || !res.body) {
+      const txt = await res.text().catch(() => "");
+      throw new Error(`Ollama error ${res.status}: ${txt}`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let fullReply = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const parsed = JSON.parse(trimmed);
+          const token = parsed?.message?.content;
+          if (token) {
+            fullReply += token;
+            onChunk(token);
+          }
+        } catch {
+          // Ignore partial JSON lines
+        }
+      }
+    }
+
+    const durationMs = Date.now() - started;
+    this.pushDebugLog({
+      id: `dbg-${Date.now()}`,
+      timestamp: new Date().toISOString(),
+      task: "Qwen Live Chat",
+      model,
+      durationMs,
+      prompt: messages[messages.length - 1]?.content || "",
+      rawResponse: fullReply,
+    });
+
+    return { reply: fullReply, model, durationMs };
   }
 }
 

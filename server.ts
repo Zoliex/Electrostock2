@@ -499,6 +499,33 @@ async function startServer() {
     }
   });
 
+  app.post("/api/ollama/chat-stream", async (req, res) => {
+    const { messages, includeInventoryContext } = req.body || {};
+    if (!Array.isArray(messages) || messages.length === 0) {
+      return res.status(400).json({ error: "Messages array is required" });
+    }
+
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+
+    try {
+      const result = await aiAgent.streamChatWithQwen(
+        messages,
+        Boolean(includeInventoryContext),
+        (token) => {
+          res.write(`data: ${JSON.stringify({ token })}\n\n`);
+        }
+      );
+      res.write(`data: ${JSON.stringify({ done: true, durationMs: result.durationMs, model: result.model })}\n\n`);
+      res.end();
+    } catch (err: any) {
+      res.write(`data: ${JSON.stringify({ error: err.message || "Qwen chat stream failed" })}\n\n`);
+      res.end();
+    }
+  });
+
   // Background Agentic AI Endpoints
   app.get("/api/agent/state", async (_req, res) => {
     try {

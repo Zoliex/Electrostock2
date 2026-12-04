@@ -49,6 +49,9 @@ interface AgentProposal {
   targetCategoryName?: string;
   targetSubcategory?: string;
   affectedCount?: number;
+  targetCount?: number;
+  sourceSamples?: string[];
+  targetSamples?: string[];
 }
 
 interface AgentDebugLog {
@@ -92,6 +95,7 @@ export function Tools() {
   const [chatInput, setChatInput] = useState("");
   const [includeContext, setIncludeContext] = useState(true);
   const [isChatting, setIsChatting] = useState(false);
+  const [chatElapsedSec, setChatElapsedSec] = useState(0);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   // Auto-Price State
@@ -123,6 +127,17 @@ export function Tools() {
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chatMessages]);
+
+  useEffect(() => {
+    if (!isChatting) {
+      setChatElapsedSec(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setChatElapsedSec((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isChatting]);
 
   const handleToggleAutoLoop = async () => {
     if (!agentState) return;
@@ -208,28 +223,90 @@ export function Tools() {
     const text = (promptText ?? chatInput).trim();
     if (!text || isChatting) return;
 
-    const nextMessages = [...chatMessages, { role: "user" as const, content: text }];
-    setChatMessages(nextMessages);
+    const historyPayload = [
+      ...chatMessages.map((m) => ({ role: m.role, content: m.content })),
+      { role: "user" as const, content: text },
+    ];
+
+    setChatMessages((prev) => [
+      ...prev,
+      { role: "user", content: text },
+      { role: "assistant", content: "" },
+    ]);
     if (!promptText) setChatInput("");
     setIsChatting(true);
 
     try {
-      const res = await fetch("/api/ollama/chat", {
+      const res = await fetch("/api/ollama/chat-stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          messages: nextMessages.map((m) => ({ role: m.role, content: m.content })),
+          messages: historyPayload,
           includeInventoryContext: includeContext,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Qwen chat error");
-      setChatMessages((prev) => [
-        ...prev,
-        { role: "assistant", content: data.reply, durationMs: data.durationMs },
-      ]);
+
+      if (!res.ok || !res.body) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split("\n\n");
+        buffer = events.pop() || "";
+
+        for (const ev of events) {
+          const line = ev.trim();
+          if (!line.startsWith("data:")) continue;
+          try {
+            const payload = JSON.parse(line.slice(5).trim());
+            if (payload.error) throw new Error(payload.error);
+            if (payload.token) {
+              setChatMessages((prev) => {
+                const updated = [...prev];
+                const lastIdx = updated.length - 1;
+                if (lastIdx >= 0 && updated[lastIdx].role === "assistant") {
+                  updated[lastIdx] = {
+                    ...updated[lastIdx],
+                    content: updated[lastIdx].content + payload.token,
+                  };
+                }
+                return updated;
+              });
+            }
+            if (payload.done && payload.durationMs !== undefined) {
+              setChatMessages((prev) => {
+                const updated = [...prev];
+                const lastIdx = updated.length - 1;
+                if (lastIdx >= 0 && updated[lastIdx].role === "assistant") {
+                  updated[lastIdx] = {
+                    ...updated[lastIdx],
+                    durationMs: payload.durationMs,
+                  };
+                }
+                return updated;
+              });
+            }
+          } catch (e: any) {
+            if (e.message && !e.message.includes("JSON")) throw e;
+          }
+        }
+      }
     } catch (err: any) {
       toast.error(err.message || "Failed to reach Qwen");
+      setChatMessages((prev) => {
+        const last = prev[prev.length - 1];
+        if (last?.role === "assistant" && !last.content) {
+          return prev.slice(0, -1);
+        }
+        return prev;
+      });
     } finally {
       setIsChatting(false);
     }
@@ -519,15 +596,38 @@ export function Tools() {
                           </div>
 
                           {p.type === "category_merge" ? (
-                            <p className="text-sm font-bold text-slate-900 dark:text-white">
-                              Merge &ldquo;{p.sourceCategoryName}
-                              {p.sourceSubcategory ? ` › ${p.sourceSubcategory}` : ""}&rdquo; → &ldquo;
-                              {p.targetCategoryName}
-                              {p.targetSubcategory ? ` › ${p.targetSubcategory}` : ""}&rdquo;{" "}
-                              <span className="font-mono text-xs text-slate-400">
-                                ({p.affectedCount ?? 0} components)
-                              </span>
-                            </p>
+                            <div className="space-y-1.5">
+                              <p className="text-sm font-bold text-slate-900 dark:text-white">
+                                Merge &ldquo;{p.sourceCategoryName}
+                                {p.sourceSubcategory ? ` › ${p.sourceSubcategory}` : ""}&rdquo;{" "}
+                                <span className="font-mono text-xs text-amber-400">
+                                  ({p.affectedCount ?? 0} parts)
+                                </span>{" "}
+                                → &ldquo;{p.targetCategoryName}
+                                {p.targetSubcategory ? ` › ${p.targetSubcategory}` : ""}&rdquo;{" "}
+                                {p.targetCount !== undefined && (
+                                  <span className="font-mono text-xs text-blue-400">
+                                    ({p.targetCount} parts)
+                                  </span>
+                                )}
+                              </p>
+                              {(p.sourceSamples?.length || p.targetSamples?.length) && (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] font-mono text-slate-400 pt-0.5">
+                                  {p.sourceSamples && p.sourceSamples.length > 0 && (
+                                    <div className="rounded-lg bg-slate-100/70 dark:bg-white/[0.03] px-2.5 py-1.5 truncate">
+                                      <span className="text-slate-500">From:</span>{" "}
+                                      {p.sourceSamples.join(", ")}
+                                    </div>
+                                  )}
+                                  {p.targetSamples && p.targetSamples.length > 0 && (
+                                    <div className="rounded-lg bg-slate-100/70 dark:bg-white/[0.03] px-2.5 py-1.5 truncate">
+                                      <span className="text-slate-500">Into:</span>{" "}
+                                      {p.targetSamples.join(", ")}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
                           ) : (
                             <p className="text-sm font-bold text-slate-900 dark:text-white">
                               {p.componentName}{" "}
@@ -702,7 +802,7 @@ export function Tools() {
               {isChatting && (
                 <div className="flex items-center gap-2 text-xs font-mono text-blue-400">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Qwen is thinking...</span>
+                  <span>Qwen streaming live... {chatElapsedSec}s</span>
                 </div>
               )}
               <div ref={chatEndRef} />
@@ -742,30 +842,32 @@ export function Tools() {
       {/* TAB 4: STOCK VALUATION / AUTO-PRICE */}
       {activeTab === "pricing" && (
         <div className="max-w-4xl mx-auto w-full px-4 sm:px-6 pb-10">
-          <CardSpotlight className="p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1.5">
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <Coins className="w-5 h-5 text-blue-500" />
-                <span>Batch Stock Auto-Pricing & Valuation</span>
-              </h2>
-              <p className="text-sm text-slate-500 dark:text-slate-400 max-w-xl">
-                Scans your unpriced components, queries LCSC pricing tiers and AI estimates, and updates unit prices in Directus.
-              </p>
+          <CardSpotlight className="p-6 sm:p-8">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+              <div className="space-y-1.5">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Coins className="w-5 h-5 text-blue-500" />
+                  <span>Batch Stock Auto-Pricing & Valuation</span>
+                </h2>
+                <p className="text-sm text-slate-500 dark:text-slate-400 max-w-xl">
+                  Scans your unpriced components, queries LCSC pricing tiers and AI estimates, and updates unit prices in Directus.
+                </p>
+              </div>
+              <GradientPillButton
+                variant="primary"
+                size="lg"
+                disabled={loadingPricing}
+                onClick={handleOpenPricing}
+                className="shrink-0"
+              >
+                {loadingPricing ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Sparkles className="w-4 h-4" />
+                )}
+                <span>{loadingPricing ? "Loading SKUs..." : "Launch Auto-Pricer"}</span>
+              </GradientPillButton>
             </div>
-            <GradientPillButton
-              variant="primary"
-              size="lg"
-              disabled={loadingPricing}
-              onClick={handleOpenPricing}
-              className="shrink-0"
-            >
-              {loadingPricing ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Sparkles className="w-4 h-4" />
-              )}
-              <span>{loadingPricing ? "Loading SKUs..." : "Launch Auto-Pricer"}</span>
-            </GradientPillButton>
           </CardSpotlight>
 
           <BatchAutoPricingModal
