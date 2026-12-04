@@ -67,6 +67,12 @@ html {
   scroll-behavior: smooth;
 }
 
+@media (max-width: 639px) {
+  html {
+    font-size: 17.5px;
+  }
+}
+
 html.dark {
   color-scheme: dark;
 }

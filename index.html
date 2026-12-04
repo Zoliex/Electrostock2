@@ -11,7 +11,7 @@
     <link rel="apple-touch-icon" href="/icon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <meta name="theme-color" content="#070b14" />
+    <meta name="theme-color" content="#060913" />
     <script>
       (function() {
         var theme = localStorage.getItem('electrostock-theme') || 'modern';
@@ -26,7 +26,25 @@
     </script>
   </head>
   <body class="antialiased selection:bg-cyan-500/30 selection:text-cyan-100">
-    <div id="root"></div>
+    <div id="root">
+      <div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#060913;color:#f8fafc;font-family:Inter,system-ui,sans-serif;">
+        <div style="width:56px;height:56px;border-radius:16px;background:linear-gradient(135deg,#2563eb,#1d4ed8,#3730a3);display:flex;align-items:center;justify-content:center;box-shadow:0 10px 30px -6px rgba(37,99,235,0.6),inset 0 1px 0 rgba(255,255,255,0.3);animation:electroPulse 1.4s ease-in-out infinite;">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <rect width="16" height="16" x="4" y="4" rx="2"></rect>
+            <rect width="6" height="6" x="9" y="9" rx="1"></rect>
+            <path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"></path>
+          </svg>
+        </div>
+        <div style="width:140px;height:3px;border-radius:999px;background:rgba(255,255,255,0.08);overflow:hidden;">
+          <div style="width:55%;height:100%;border-radius:999px;background:linear-gradient(90deg,#3b82f6,#60a5fa,#6366f1);animation:electroSlide 1.1s ease-in-out infinite;"></div>
+        </div>
+        <span style="font-size:12px;letter-spacing:0.12em;text-transform:uppercase;color:#94a3b8;font-weight:600;">ElectroStock</span>
+      </div>
+      <style>
+        @keyframes electroPulse { 0%,100%{transform:scale(1);opacity:.92} 50%{transform:scale(1.06);opacity:1} }
+        @keyframes electroSlide { 0%{transform:translateX(-110%)} 100%{transform:translateX(210%)} }
+      </style>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

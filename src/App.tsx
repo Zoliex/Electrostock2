@@ -27,6 +27,13 @@ function AppContent() {
   const navigate = useNavigate();
   const location = useLocation();
   const [isBackendDown, setIsBackendDown] = useState(false);
+  const [isRouteLoading, setIsRouteLoading] = useState(false);
+
+  useEffect(() => {
+    setIsRouteLoading(true);
+    const t = setTimeout(() => setIsRouteLoading(false), 320);
+    return () => clearTimeout(t);
+  }, [location.pathname]);
 
   useEffect(() => {
     const handleBackendError = () => {
@@ -125,6 +132,19 @@ function AppContent() {
   return (
     <>
       <ScrollToTop />
+      <AnimatePresence>
+        {isRouteLoading && (
+          <motion.div
+            key={`loader-${location.pathname}`}
+            initial={{ scaleX: 0, opacity: 1 }}
+            animate={{ scaleX: 1, opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+            style={{ transformOrigin: "left" }}
+            className="fixed top-0 left-0 right-0 z-[100] h-[3px] bg-gradient-to-r from-blue-500 via-sky-400 to-indigo-500 shadow-[0_0_12px_rgba(59,130,246,0.85)] pointer-events-none"
+          />
+        )}
+      </AnimatePresence>
       <Toaster
         position="top-right"
         offset="76px"
