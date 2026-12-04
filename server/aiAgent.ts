@@ -642,24 +642,6 @@ ${categoryList}`;
     }
   }
 
-  private stringSimilarity(a: string, b: string): number {
-    const na = a.toLowerCase().replace(/[^a-z0-9]/g, "");
-    const nb = b.toLowerCase().replace(/[^a-z0-9]/g, "");
-    if (!na || !nb) return 0;
-    if (na === nb) return 1;
-    if (na.replace(/s$/, "") === nb.replace(/s$/, "")) return 0.95;
-    if (na.includes(nb) || nb.includes(na)) return 0.78;
-
-    const setA = new Set(a.toLowerCase().split(/\s+/).filter(Boolean));
-    const setB = new Set(b.toLowerCase().split(/\s+/).filter(Boolean));
-    let inter = 0;
-    setA.forEach((w) => {
-      if (setB.has(w) || setB.has(w.replace(/s$/, ""))) inter++;
-    });
-    const union = new Set([...setA, ...setB]).size;
-    return union > 0 ? inter / union : 0;
-  }
-
   private hasConflictingSubtypeKeywords(textA: string, textB: string): boolean {
     const a = textA.toLowerCase();
     const b = textB.toLowerCase();
@@ -690,7 +672,7 @@ ${categoryList}`;
     const model = forcedModel || ollama.model || DEFAULT_OLLAMA_MODEL;
 
     this.isBusy = true;
-    this.currentTask = "Running weekly category similarity audit with Qwen...";
+    this.currentTask = "Running weekly subcategory merge audit by parent category...";
     const bgController = new AbortController();
     this.activeBgAbort = bgController;
     let wasAborted = false;
@@ -698,7 +680,7 @@ ${categoryList}`;
     try {
       const [typesResp, compsResp] = await Promise.all([
         this.directusFetch("/items/components_types?limit=-1"),
-        this.directusFetch("/items/components?fields=id,name,type&limit=-1"),
+        this.directusFetch("/items/components?fields=id,name,type,package.name&limit=-1"),
       ]);
 
       const types: any[] = typesResp?.data || [];
@@ -712,97 +694,78 @@ ${categoryList}`;
           const numTid = Number(tid);
           countByType.set(numTid, (countByType.get(numTid) || 0) + 1);
           const arr = samplesByType.get(numTid) || [];
-          if (arr.length < 4 && c.name) {
-            arr.push(String(c.name));
+          if (arr.length < 3 && c.name) {
+            const pkg = c.package?.name ? ` [${c.package.name}]` : "";
+            arr.push(`${String(c.name)}${pkg}`);
             samplesByType.set(numTid, arr);
           }
         }
       });
 
-      // Pre-filter similar category pairs in TS — prioritize SUBCATEGORIES first,
-      // and NEVER merge a parent category (no subcategory) with a specific subcategory!
-      const candidatePairs: { a: any; b: any; score: number }[] = [];
-      for (let i = 0; i < types.length; i++) {
-        for (let j = i + 1; j < types.length; j++) {
-          const a = types[i];
-          const b = types[j];
-          const subA = (a.subcategory || "").trim();
-          const subB = (b.subcategory || "").trim();
-
-          // Rule 1: Never merge a generic parent (empty subcategory) with a specific subcategory
-          if ((subA && !subB) || (!subA && subB)) continue;
-
-          // Rule 2: Never merge distinct technical subtypes (e.g. Schottky vs Zener, NPN vs PNP, 0805 vs 0603)
-          if (this.hasConflictingSubtypeKeywords(`${a.name || ""} ${subA}`, `${b.name || ""} ${subB}`)) {
-            continue;
-          }
-
-          const parentSim = this.stringSimilarity(a.name || "", b.name || "");
-
-          if (subA && subB) {
-            // Both have subcategories: compare subcategory similarity when parent is same/similar
-            if (parentSim < 0.72) continue;
-            const subSim = this.stringSimilarity(subA, subB);
-            if (subSim >= 0.55) {
-              candidatePairs.push({ a, b, score: subSim + 0.25 }); // prioritize subcategory merges
-            }
-          } else {
-            // Both have empty subcategories: only flag very similar parent names (e.g. Resistor vs Resistors)
-            if (parentSim >= 0.78) {
-              candidatePairs.push({ a, b, score: parentSim });
-            }
-          }
+      // Group all records by normalized Parent Category (e.g. "Resistor" / "Resistors")
+      const groupsByParent = new Map<string, { title: string; items: any[] }>();
+      for (const t of types) {
+        const rawName = String(t.name || "").trim();
+        if (!rawName) continue;
+        const normKey = rawName.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/s$/, "");
+        const existing = groupsByParent.get(normKey);
+        if (existing) {
+          existing.items.push(t);
+        } else {
+          groupsByParent.set(normKey, { title: rawName, items: [t] });
         }
       }
-
-      candidatePairs.sort((x, y) => y.score - x.score);
-      const topPairs = candidatePairs.slice(0, 8);
 
       const existingMergeKeys = new Set(
         this.state.proposals
           .filter((p) => p.type === "category_merge")
-          .map((p) =>
-            [p.sourceCategoryId, p.targetCategoryId].sort().join("-")
-          )
+          .map((p) => [p.sourceCategoryId, p.targetCategoryId].sort().join("-"))
       );
 
-      for (const pair of topPairs) {
-        const pairKey = [pair.a.id, pair.b.id].sort().join("-");
-        if (existingMergeKeys.has(pairKey)) continue;
+      for (const group of groupsByParent.values()) {
+        if (group.items.length < 2) continue;
+        if (bgController.signal.aborted) {
+          wasAborted = true;
+          break;
+        }
 
-        const countA = countByType.get(Number(pair.a.id)) || 0;
-        const countB = countByType.get(Number(pair.b.id)) || 0;
+        const itemById = new Map<number, any>(group.items.map((t) => [Number(t.id), t]));
+        const subLines = group.items
+          .map((t) => {
+            const tid = Number(t.id);
+            const cnt = countByType.get(tid) || 0;
+            const samples = samplesByType.get(tid) || [];
+            const subLabel = t.subcategory ? `"${t.subcategory}"` : "(NO SUBCATEGORY)";
+            return `- ID ${tid}: ${t.name} > ${subLabel} (${cnt} parts${samples.length ? `: ${samples.join(", ")}` : ""})`;
+          })
+          .join("\n");
 
-        // Keep the larger category as target by default
-        const [source, target, srcCount, tgtCount] =
-          countA >= countB
-            ? [pair.b, pair.a, countB, countA]
-            : [pair.a, pair.b, countA, countB];
+        const prompt = `Task: Group subcategories under "${group.title}" that should be merged together for clean electronics storage.
 
-        const srcSamples = samplesByType.get(Number(source.id)) || [];
-        const tgtSamples = samplesByType.get(Number(target.id)) || [];
+MERGE RULES:
+- Merge subcategories that belong to the same mounting/packaging family or redundant naming:
+  * e.g. SMD/CMS resistors ("Chip Resistor Surface Mount", "Thick Film", "Current Sense" with SMD parts) -> merge together into the main Surface Mount / Chip Resistor ID.
+  * e.g. Through-hole/leaded variants ("Through-Hole", "Metal Oxide Film", "Carbon Film") -> merge if appropriate.
+  * Also merge duplicate/plural entries that both have (NO SUBCATEGORY).
+- DO NOT merge a (NO SUBCATEGORY) parent with a specific subcategory.
+- DO NOT merge fundamentally different active device types (e.g. "Zener" vs "Schottky" diodes, "NPN" vs "PNP" transistors, "Ceramic" vs "Electrolytic" capacitors).
+- Pick the largest/clearest subcategory ID as targetId, and list the redundant IDs to merge into it in sourceIds.
 
-        const prompt = `Compare these two database records from our electronics inventory. Each record has TWO separate fields: "Parent Category" and "Subcategory".
+Subcategories under "${group.title}":
+${subLines}
 
-Record A (Source - would be DELETED):
-- Parent Category: "${source.name}"
-- Subcategory: "${source.subcategory ? source.subcategory : "(NONE)"}"
-- Components (${srcCount}): ${srcSamples.join(", ") || "none"}
-
-Record B (Target - would be KEPT):
-- Parent Category: "${target.name}"
-- Subcategory: "${target.subcategory ? target.subcategory : "(NONE)"}"
-- Components (${tgtCount}): ${tgtSamples.join(", ") || "none"}
-
-Strict rules:
-1. You MUST compare BOTH Parent Category AND Subcategory separately.
-2. If one record has Subcategory "(NONE)" and the other has a specific Subcategory, you MUST return shouldMerge: false.
-3. If both have DIFFERENT functional subcategories (e.g. "Schottky" vs "Zener", "NPN" vs "PNP", "0805" vs "0603"), you MUST return shouldMerge: false.
-4. Return shouldMerge: true ONLY if Parent Category AND Subcategory represent the exact same thing with duplicate/redundant wording (e.g. Parent="Diode" + Subcategory="Schottky" vs Parent="Diode" + Subcategory="Schottky Surface Mount", or Parent="Resistor" + Subcategory="(NONE)" vs Parent="Resistors" + Subcategory="(NONE)").
-
-Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason": string (<=18 words)}`;
+Output ONLY valid JSON, no text:
+{"merges": [{"sourceIds": [], "targetId": 0, "confidence": 90, "reason": "short reason"}]}`;
 
         const started = Date.now();
+        this.liveDebugStream = {
+          task: `Category Merge Audit: "${group.title}" (${group.items.length} subcategories)`,
+          model,
+          startedAt: started,
+          prompt: subLines,
+          partialResponse: "",
+        };
+
         try {
           const res = await fetch(`${DEFAULT_OLLAMA_URL}/api/chat`, {
             method: "POST",
@@ -810,46 +773,107 @@ Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason
             signal: bgController.signal,
             body: JSON.stringify({
               model,
-              stream: false,
+              stream: true,
               format: "json",
-              keep_alive: "10m",
-              options: { temperature: 0.1, num_predict: 120 },
+              keep_alive: "30m",
+              options: { temperature: 0.1, num_ctx: 1536, num_thread: 4, num_predict: 320 },
               messages: [{ role: "user", content: prompt }],
             }),
           });
-          const data = await res.json();
-          const raw = String(data?.message?.content || "{}");
-          const parsed = JSON.parse(raw);
+
+          if (!res.ok || !res.body) {
+            throw new Error(`Ollama merge audit error ${res.status}`);
+          }
+
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = "";
+          let raw = "";
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            const lines = buf.split("\n");
+            buf = lines.pop() || "";
+            for (const line of lines) {
+              const tr = line.trim();
+              if (!tr) continue;
+              try {
+                const p = JSON.parse(tr);
+                if (p?.message?.content) {
+                  raw += p.message.content;
+                  if (this.liveDebugStream) {
+                    this.liveDebugStream.partialResponse = raw;
+                  }
+                }
+              } catch {
+                // ignore partial line
+              }
+            }
+          }
+
+          let parsed: any = {};
+          try {
+            parsed = JSON.parse(raw || "{}");
+          } catch {
+            parsed = { merges: [] };
+          }
 
           this.pushDebugLog({
             id: `dbg-${Date.now()}`,
             timestamp: new Date().toISOString(),
-            task: `Category merge check: "${source.name}" vs "${target.name}"`,
+            task: `Category merge group: "${group.title}"`,
             model,
             durationMs: Date.now() - started,
-            prompt,
+            prompt: subLines,
             rawResponse: raw,
           });
 
-          if (parsed.shouldMerge) {
-            this.state.proposals.unshift({
-              id: `merge-${source.id}-${target.id}-${Date.now()}`,
-              type: "category_merge",
-              status: "pending",
-              createdAt: new Date().toISOString(),
-              confidence: Math.max(0, Math.min(100, Math.round(Number(parsed.confidence) || 75))),
-              reason: String(parsed.reason || "Similar category names"),
-              sourceCategoryId: Number(source.id),
-              sourceCategoryName: source.name,
-              sourceSubcategory: source.subcategory || "",
-              targetCategoryId: Number(target.id),
-              targetCategoryName: target.name,
-              targetSubcategory: target.subcategory || "",
-              affectedCount: srcCount,
-              targetCount: tgtCount,
-              sourceSamples: srcSamples,
-              targetSamples: tgtSamples,
-            });
+          const merges = Array.isArray(parsed.merges) ? parsed.merges : [];
+          for (const m of merges) {
+            const targetId = Number(m?.targetId);
+            const target = itemById.get(targetId);
+            if (!target) continue;
+
+            const srcIds: number[] = Array.isArray(m?.sourceIds) ? m.sourceIds.map(Number) : [];
+            const confidence = Math.max(0, Math.min(100, Math.round(Number(m?.confidence) || 85)));
+            const reason = String(m?.reason || "Similar subcategories in same family");
+
+            for (const srcId of srcIds) {
+              if (!srcId || srcId === targetId) continue;
+              const source = itemById.get(srcId);
+              if (!source) continue;
+
+              const subA = (source.subcategory || "").trim();
+              const subB = (target.subcategory || "").trim();
+              if ((subA && !subB) || (!subA && subB)) continue;
+              if (this.hasConflictingSubtypeKeywords(`${source.name || ""} ${subA}`, `${target.name || ""} ${subB}`)) {
+                continue;
+              }
+
+              const pairKey = [srcId, targetId].sort().join("-");
+              if (existingMergeKeys.has(pairKey)) continue;
+              existingMergeKeys.add(pairKey);
+
+              this.state.proposals.unshift({
+                id: `merge-${srcId}-${targetId}-${Date.now()}`,
+                type: "category_merge",
+                status: "pending",
+                createdAt: new Date().toISOString(),
+                confidence,
+                reason,
+                sourceCategoryId: srcId,
+                sourceCategoryName: source.name,
+                sourceSubcategory: subA,
+                targetCategoryId: targetId,
+                targetCategoryName: target.name,
+                targetSubcategory: subB,
+                affectedCount: countByType.get(srcId) || 0,
+                targetCount: countByType.get(targetId) || 0,
+                sourceSamples: samplesByType.get(srcId) || [],
+                targetSamples: samplesByType.get(targetId) || [],
+              });
+            }
           }
         } catch (err: any) {
           if (err?.name === "AbortError" || bgController.signal.aborted) {
@@ -859,10 +883,10 @@ Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason
           this.pushDebugLog({
             id: `dbg-${Date.now()}`,
             timestamp: new Date().toISOString(),
-            task: `Category merge check: "${source.name}" vs "${target.name}"`,
+            task: `Category merge group: "${group.title}"`,
             model,
             durationMs: Date.now() - started,
-            prompt,
+            prompt: subLines,
             rawResponse: "",
             error: err.message,
           });
@@ -877,7 +901,7 @@ Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason
       if (err?.name === "AbortError" || bgController.signal.aborted) {
         return;
       }
-      console.warn("[AI Agent] analyzeNextUnvaluedComponent error:", err?.message || err);
+      console.warn("[AI Agent] runCategoryMergeAudit error:", err?.message || err);
     } finally {
       this.liveDebugStream = null;
       if (this.activeBgAbort === bgController) this.activeBgAbort = null;
