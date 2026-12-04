@@ -300,10 +300,22 @@ class LocalAiAgent {
       return this.state.eligibleValueCategoryIds;
     }
 
-    this.currentTask = "Stage 1: Asking Qwen which metric each category needs...";
+    this.currentTask = "Stage 1: Asking Qwen which categories have a nominal value...";
     const nextMetrics: Record<number, string> = {};
     const validIdSet = new Set(allIds);
-    const BATCH_SIZE = 8;
+    const typeById = new Map<number, any>(types.map((t) => [Number(t.id), t]));
+    const inferMetricForType = (t: any): string => {
+      const txt = `${t?.name || ""} ${t?.subcategory || ""}`.toLowerCase();
+      if (/resistor|potentiometer|trimmer|résist/.test(txt)) return "resistance (Ω/kΩ/MΩ)";
+      if (/capacitor|condensat|mlcc/.test(txt)) return "capacitance (pF/nF/µF)";
+      if (/inductor|choke|coil|bobine|inductance/.test(txt)) return "inductance (nH/µH/mH)";
+      if (/crystal|resonator|oscillator|quartz/.test(txt)) return "frequency (Hz/kHz/MHz)";
+      if (/zener/.test(txt)) return "zener voltage (V)";
+      if (/regulator|ldo|buck|boost/.test(txt)) return "output voltage (V)";
+      return "nominal value";
+    };
+
+    const BATCH_SIZE = 20;
 
     try {
       for (let i = 0; i < types.length; i += BATCH_SIZE) {
@@ -315,25 +327,22 @@ class LocalAiAgent {
           )
           .join("\n");
 
-        const prompt = `Assign the ONE primary electrical value to extract for each category, or null to skip.
-Examples:
-- Resistor -> "resistance (Ω/kΩ/MΩ)"
-- Capacitor -> "capacitance (pF/nF/µF)"
-- Inductor -> "inductance (nH/µH/mH)"
-- Voltage Regulator / LDO -> "output voltage (V)"
-- Zener Diode -> "zener voltage (V)"
-- Diode / Schottky / Rectifier -> "forward voltage drop (V/mV)"
-- LED -> "forward voltage (V)"
-- Display / TFT / LCD -> "supply voltage (V)"
-- Crystal / Oscillator -> "frequency (Hz/kHz/MHz)"
-- Transistor / MOSFET -> "max current (mA/A) or voltage (V)"
-Set null for: Microcontrollers/MCUs, Motors, Connectors, Cables, Switches, Buttons, Mechanical parts, Enclosures, PCBs, Generic sensors.
+        const prompt = `Task: Return ONLY a JSON object with the IDs of categories that have a primary nominal value to extract.
+
+INCLUDE ONLY:
+- Resistors / Potentiometers (Ω)
+- Capacitors (F)
+- Inductors (H)
+- Crystals / Resonators (Hz)
+- Zener Diodes (V)
+
+EXCLUDE everything else (ICs, microcontrollers, transistors, modules, sensors, connectors, switches, motors, LEDs, standard/other diodes).
+
+Output ONLY valid JSON, no text, no markdown:
+{"eligible_ids": []}
 
 Categories:
-${categoryList}
-
-Return ONLY valid JSON mapping each ID string to its short metric string or null:
-{"${batch[0]?.id}": "resistance (Ω/kΩ/MΩ)"}`;
+${categoryList}`;
 
         const started = Date.now();
         this.liveDebugStream = {
@@ -354,7 +363,7 @@ Return ONLY valid JSON mapping each ID string to its short metric string or null
               stream: true,
               format: "json",
               keep_alive: "30m",
-              options: { temperature: 0.1, num_ctx: 1536, num_thread: 4, num_predict: 420 },
+              options: { temperature: 0.05, num_ctx: 1536, num_thread: 4, num_predict: 180 },
               messages: [{ role: "user", content: prompt }],
             }),
           });
@@ -390,22 +399,22 @@ Return ONLY valid JSON mapping each ID string to its short metric string or null
             }
           }
 
-          let parsed: Record<string, any> = {};
+          let parsedIds: number[] = [];
           try {
-            parsed = JSON.parse(raw || "{}");
+            const parsed = JSON.parse(raw || "{}");
+            const arr = parsed.eligible_ids || parsed.eligibleIds || [];
+            if (Array.isArray(arr)) parsedIds = arr.map(Number);
           } catch {
-            // Resilient regex extraction if Qwen emitted slightly malformed JSON
-            const re = /["'](\d+)["']\s*:\s*(?:"([^"]*)"|null)/g;
-            let m: RegExpExecArray | null;
-            while ((m = re.exec(raw)) !== null) {
-              if (m[2] !== undefined) parsed[m[1]] = m[2];
+            // Resilient regex fallback: extract numbers inside array
+            const arrMatch = raw.match(/\[([^\]]*)/);
+            if (arrMatch) {
+              parsedIds = (arrMatch[1].match(/\d+/g) || []).map(Number);
             }
           }
 
-          for (const [k, v] of Object.entries(parsed)) {
-            const idNum = Number(k);
-            if (validIdSet.has(idNum) && typeof v === "string" && v.trim() && v.trim().toLowerCase() !== "null") {
-              nextMetrics[idNum] = v.trim().slice(0, 48);
+          for (const idNum of parsedIds) {
+            if (validIdSet.has(idNum)) {
+              nextMetrics[idNum] = inferMetricForType(typeById.get(idNum));
             }
           }
 
