@@ -1,4 +1,4 @@
-import { normalizeElectronicUnit } from "./units";
+import { normalizeElectronicUnit, splitValueAndUnit } from "./units";
 
 const DEFAULT_OLLAMA_URL = process.env.OLLAMA_URL || "http://127.0.0.1:11434";
 const DEFAULT_OLLAMA_MODEL = process.env.OLLAMA_MODEL || "qwen2.5:1.5b";
@@ -74,7 +74,8 @@ export async function extractComponentValueWithOllama(
     category?: string | null;
     packageName?: string | null;
   },
-  requestedModel?: string
+  requestedModel?: string,
+  externalSignal?: AbortSignal
 ): Promise<OllamaValueExtraction> {
   const status = await getOllamaStatus();
   if (!status.available) {
@@ -99,13 +100,14 @@ Return ONLY valid JSON with this exact schema:
 }
 
 Rules:
-1. Allowed units ONLY: "mΩ", "Ω", "kΩ", "MΩ", "pF", "nF", "µF", "mF", "F", "nH", "µH", "mH", "H", "mV", "V", "mA", "A", "mW", "W", "Hz", "kHz", "MHz", "GHz", "KB", "MB", "pins", "%".
-2. For resistors: extract resistance (e.g. "10k", "10KΩ", "10KL", "4R7" -> value "4.7" unit "Ω", "4K7" -> value "4.7" unit "kΩ", "100R" -> value "100" unit "Ω").
-3. For capacitors: extract capacitance (e.g. "100nF", "0.1uF" -> value "100" unit "nF" or "0.1" unit "µF", "47uF" -> value "47" unit "µF").
-4. For inductors: extract inductance (e.g. "10uH" -> value "10" unit "µH").
-5. For regulators / zeners / batteries / crystals: extract primary voltage or frequency if it defines the part (e.g. "AMS1117-3.3" -> value "3.3" unit "V", "16MHz crystal" -> value "16" unit "MHz", "3.7V LiPo" -> value "3.7" unit "V").
-6. For generic ICs, MCUs, connectors, MOSFETs, LEDs, switches, sensors without one defining scalar value: return {"value": null, "unit": null, "confidence": 85, "reason": "No single scalar value for this component type"}.
-7. Do NOT invent values not supported by the title or description.`;
+1. "value" MUST contain ONLY the numeric value (NO unit letters! e.g. "800", NOT "800mA"; "10", NOT "10kΩ").
+2. Allowed units ONLY: "mΩ", "Ω", "kΩ", "MΩ", "pF", "nF", "µF", "mF", "F", "nH", "µH", "mH", "H", "mV", "V", "mA", "A", "mW", "W", "Hz", "kHz", "MHz", "GHz", "KB", "MB", "pins", "%".
+3. For resistors: extract resistance (e.g. "10k", "10KΩ", "10KL", "4R7" -> value "4.7" unit "Ω", "4K7" -> value "4.7" unit "kΩ", "100R" -> value "100" unit "Ω").
+4. For capacitors: extract capacitance (e.g. "100nF", "0.1uF" -> value "100" unit "nF" or "0.1" unit "µF", "47uF" -> value "47" unit "µF").
+5. For inductors: extract inductance (e.g. "10uH" -> value "10" unit "µH").
+6. For regulators / zeners / batteries / crystals: extract primary voltage or frequency if it defines the part (e.g. "AMS1117-3.3" -> value "3.3" unit "V", "16MHz crystal" -> value "16" unit "MHz", "3.7V LiPo" -> value "3.7" unit "V").
+7. For generic ICs, MCUs, connectors, MOSFETs, LEDs, switches, sensors without one defining scalar value: return {"value": null, "unit": null, "confidence": 85, "reason": "No single scalar value for this component type"}.
+8. Do NOT invent values not supported by the title or description.`;
 
   const userPrompt = [
     `Title: ${component.name}`,
@@ -118,6 +120,11 @@ Rules:
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 35000);
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort();
+    else externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
 
   try {
     const res = await fetch(`${DEFAULT_OLLAMA_URL}/api/chat`, {
@@ -158,18 +165,7 @@ Rules:
       }
     }
 
-    let val: string | null =
-      parsed.value !== null && parsed.value !== undefined && String(parsed.value).trim() !== ""
-        ? String(parsed.value).trim()
-        : null;
-    if (val && (val.toLowerCase() === "null" || val.toLowerCase() === "n/a")) {
-      val = null;
-    }
-
-    let unit = normalizeElectronicUnit(parsed.unit);
-    if (!val) {
-      unit = null;
-    }
+    const { value: val, unit } = splitValueAndUnit(parsed.value, parsed.unit);
 
     const rawConf = Number(parsed.confidence);
     const confidence = Number.isFinite(rawConf)
@@ -187,5 +183,8 @@ Rules:
     };
   } finally {
     clearTimeout(timeout);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
   }
 }

@@ -20,7 +20,7 @@ import {
 import { toast } from "sonner";
 import { directus, Component } from "../lib/directus";
 import { readItems } from "@directus/sdk";
-import { ELECTRONIC_UNIT_GROUPS } from "../lib/units";
+import { ELECTRONIC_UNIT_GROUPS, splitValueAndUnit } from "../lib/units";
 import { AnimatedPillTabs } from "../components/ui/tabs";
 import { CardSpotlight } from "../components/ui/card-spotlight";
 import { GradientPillButton } from "../components/ui/gradient-pill-button";
@@ -90,12 +90,14 @@ export function Tools() {
 
   // Qwen Chat State
   const [chatMessages, setChatMessages] = useState<
-    { role: "user" | "assistant"; content: string; durationMs?: number }[]
+    { role: "user" | "assistant"; content: string; durationMs?: number; tokensPerSec?: number; evalCount?: number }[]
   >([]);
   const [chatInput, setChatInput] = useState("");
   const [includeContext, setIncludeContext] = useState(true);
   const [isChatting, setIsChatting] = useState(false);
   const [chatElapsedSec, setChatElapsedSec] = useState(0);
+  const [liveTokPerSec, setLiveTokPerSec] = useState<number>(0);
+  const [preemptedNotice, setPreemptedNotice] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   // Auto-Price State
@@ -118,9 +120,9 @@ export function Tools() {
   };
 
   useEffect(() => {
-    if (activeTab !== "agent") return;
+    if (activeTab !== "agent" && activeTab !== "chat") return;
     fetchAgentState();
-    const timer = setInterval(fetchAgentState, 5000);
+    const timer = setInterval(fetchAgentState, 4000);
     return () => clearInterval(timer);
   }, [activeTab]);
 
@@ -194,9 +196,15 @@ export function Tools() {
         const err = await res.json();
         throw new Error(err.error || "Approval failed");
       }
+      const srcLabel = p.sourceSubcategory
+        ? `${p.sourceCategoryName} › ${p.sourceSubcategory}`
+        : p.sourceCategoryName;
+      const tgtLabel = p.targetSubcategory
+        ? `${p.targetCategoryName} › ${p.targetSubcategory}`
+        : p.targetCategoryName;
       toast.success(
         p.type === "category_merge"
-          ? `Merged "${p.sourceCategoryName}" into "${p.targetCategoryName}"`
+          ? `Merged "${srcLabel}" (#${p.sourceCategoryId}) into "${tgtLabel}" (#${p.targetCategoryId})`
           : `Saved value for ${p.componentName}`
       );
       await fetchAgentState();
@@ -235,6 +243,11 @@ export function Tools() {
     ]);
     if (!promptText) setChatInput("");
     setIsChatting(true);
+    setLiveTokPerSec(0);
+    setPreemptedNotice(null);
+
+    let streamedTokenCount = 0;
+    let firstTokenAt: number | null = null;
 
     try {
       const res = await fetch("/api/ollama/chat-stream", {
@@ -267,7 +280,16 @@ export function Tools() {
           try {
             const payload = JSON.parse(line.slice(5).trim());
             if (payload.error) throw new Error(payload.error);
+            if (payload.status?.type === "preempted") {
+              setPreemptedNotice(
+                `Paused background task (${payload.status.interruptedTask || "AI scan"}) to prioritize chat — will auto-resume.`
+              );
+            }
             if (payload.token) {
+              if (firstTokenAt === null) firstTokenAt = Date.now();
+              streamedTokenCount += 1;
+              const elapsedSec = Math.max(0.25, (Date.now() - firstTokenAt) / 1000);
+              setLiveTokPerSec(Number((streamedTokenCount / elapsedSec).toFixed(1)));
               setChatMessages((prev) => {
                 const updated = [...prev];
                 const lastIdx = updated.length - 1;
@@ -288,6 +310,8 @@ export function Tools() {
                   updated[lastIdx] = {
                     ...updated[lastIdx],
                     durationMs: payload.durationMs,
+                    tokensPerSec: payload.tokensPerSec,
+                    evalCount: payload.evalCount,
                   };
                 }
                 return updated;
@@ -309,6 +333,8 @@ export function Tools() {
       });
     } finally {
       setIsChatting(false);
+      setLiveTokPerSec(0);
+      setPreemptedNotice(null);
     }
   };
 
@@ -563,8 +589,12 @@ export function Tools() {
               </CardSpotlight>
             ) : (
               visibleProposals.map((p) => {
-                const editVal = edits[p.id]?.value ?? (p.proposedValue || "");
-                const editUnit = edits[p.id]?.unit ?? (p.proposedUnit || "");
+                const sanitized =
+                  p.type === "value_unit"
+                    ? splitValueAndUnit(p.proposedValue, p.proposedUnit)
+                    : { value: null, unit: null };
+                const editVal = edits[p.id]?.value ?? (sanitized.value || "");
+                const editUnit = edits[p.id]?.unit ?? (sanitized.unit || "");
                 const isPending = p.status === "pending";
                 const isBusy = resolvingId === p.id;
 
@@ -599,12 +629,14 @@ export function Tools() {
                             <div className="space-y-2.5">
                               <p className="text-sm font-bold text-slate-900 dark:text-white">
                                 Merge duplicate{" "}
-                                {p.sourceSubcategory ? "subcategories" : "categories"}
+                                {p.sourceSubcategory || p.targetSubcategory
+                                  ? "subcategories"
+                                  : "categories"}
                               </p>
 
                               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
                                 {/* Source Category Card */}
-                                <div className="rounded-xl border border-rose-500/25 bg-rose-500/[0.06] p-3 space-y-1">
+                                <div className="rounded-xl border border-rose-500/25 bg-rose-500/[0.06] p-3 space-y-1.5">
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-rose-400">
                                       Source (Will be deleted)
@@ -613,11 +645,21 @@ export function Tools() {
                                       ID #{p.sourceCategoryId} • {p.affectedCount ?? 0} parts
                                     </span>
                                   </div>
-                                  <p className="font-bold text-slate-900 dark:text-white">
-                                    {p.sourceCategoryName}
-                                    {p.sourceSubcategory ? ` › ${p.sourceSubcategory}` : ""}
-                                  </p>
-                                  <p className="text-[11px] font-mono text-slate-400 truncate">
+                                  <div className="space-y-0.5">
+                                    <p className="text-[11px] text-slate-400">
+                                      Category:{" "}
+                                      <span className="font-bold text-slate-900 dark:text-white">
+                                        {p.sourceCategoryName}
+                                      </span>
+                                    </p>
+                                    <p className="text-[11px] text-slate-400">
+                                      Subcategory:{" "}
+                                      <span className="font-bold text-slate-900 dark:text-white">
+                                        {p.sourceSubcategory || "(none)"}
+                                      </span>
+                                    </p>
+                                  </div>
+                                  <p className="text-[11px] font-mono text-slate-400 truncate pt-0.5">
                                     {p.sourceSamples && p.sourceSamples.length > 0
                                       ? `Examples: ${p.sourceSamples.join(", ")}`
                                       : "No sample components"}
@@ -625,26 +667,56 @@ export function Tools() {
                                 </div>
 
                                 {/* Target Category Card */}
-                                <div className="rounded-xl border border-blue-500/25 bg-blue-500/[0.06] p-3 space-y-1">
+                                <div className="rounded-xl border border-blue-500/25 bg-blue-500/[0.06] p-3 space-y-1.5">
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-blue-400">
-                                      Target (Will keep & receive)
+                                      Target (Will be kept)
                                     </span>
                                     <span className="font-mono text-[11px] text-slate-400">
                                       ID #{p.targetCategoryId} • {p.targetCount ?? 0} →{" "}
                                       {(p.targetCount ?? 0) + (p.affectedCount ?? 0)} parts
                                     </span>
                                   </div>
-                                  <p className="font-bold text-slate-900 dark:text-white">
-                                    {p.targetCategoryName}
-                                    {p.targetSubcategory ? ` › ${p.targetSubcategory}` : ""}
-                                  </p>
-                                  <p className="text-[11px] font-mono text-slate-400 truncate">
+                                  <div className="space-y-0.5">
+                                    <p className="text-[11px] text-slate-400">
+                                      Category:{" "}
+                                      <span className="font-bold text-slate-900 dark:text-white">
+                                        {p.targetCategoryName}
+                                      </span>
+                                    </p>
+                                    <p className="text-[11px] text-slate-400">
+                                      Subcategory:{" "}
+                                      <span className="font-bold text-slate-900 dark:text-white">
+                                        {p.targetSubcategory || "(none)"}
+                                      </span>
+                                    </p>
+                                  </div>
+                                  <p className="text-[11px] font-mono text-slate-400 truncate pt-0.5">
                                     {p.targetSamples && p.targetSamples.length > 0
                                       ? `Examples: ${p.targetSamples.join(", ")}`
                                       : "No sample components"}
                                   </p>
                                 </div>
+                              </div>
+
+                              {/* Explicit Merge Result Banner */}
+                              <div className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-[11px] flex flex-wrap items-center gap-x-4 gap-y-1">
+                                <span className="font-mono font-bold uppercase tracking-wider text-slate-400">
+                                  Result after merge:
+                                </span>
+                                <span className="text-slate-300">
+                                  Category:{" "}
+                                  <strong className="text-white">{p.targetCategoryName}</strong>
+                                </span>
+                                <span className="text-slate-300">
+                                  Subcategory:{" "}
+                                  <strong className="text-white">
+                                    {p.targetSubcategory || "(none)"}
+                                  </strong>
+                                </span>
+                                <span className="font-mono text-blue-400">
+                                  {p.affectedCount ?? 0} part(s) moved to ID #{p.targetCategoryId}
+                                </span>
                               </div>
                             </div>
                           ) : (
@@ -745,11 +817,19 @@ export function Tools() {
         <div className="max-w-4xl mx-auto w-full px-4 sm:px-6 pb-10 flex-1 flex flex-col">
           <CardSpotlight className="flex-1 flex flex-col min-h-[540px] max-h-[75vh] overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <Bot className="w-4 h-4 text-blue-500" />
                 <span className="text-sm font-bold text-slate-900 dark:text-white">
                   Chat with Local Qwen (1.5B)
                 </span>
+                {agentState?.isBusy && !isChatting && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-[11px] font-mono text-amber-400">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <span className="truncate max-w-[260px]">
+                      BG active: {agentState.currentTask || "Analyzing"} (auto-pauses on send)
+                    </span>
+                  </span>
+                )}
               </div>
               <label className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 cursor-pointer select-none">
                 <input
@@ -813,15 +893,27 @@ export function Tools() {
                     {msg.durationMs !== undefined && (
                       <span className="text-[10px] font-mono text-slate-400 mt-1 px-1">
                         Qwen • {(msg.durationMs / 1000).toFixed(1)}s
+                        {msg.tokensPerSec ? ` • ${msg.tokensPerSec} tok/s` : ""}
+                        {msg.evalCount ? ` (${msg.evalCount} tok)` : ""}
                       </span>
                     )}
                   </div>
                 ))
               )}
               {isChatting && (
-                <div className="flex items-center gap-2 text-xs font-mono text-blue-400">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Qwen streaming live... {chatElapsedSec}s</span>
+                <div className="space-y-1">
+                  {preemptedNotice && (
+                    <div className="text-[11px] font-mono text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1 inline-block">
+                      {preemptedNotice}
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2 text-xs font-mono text-blue-400">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>
+                      Qwen streaming live... {chatElapsedSec}s
+                      {liveTokPerSec > 0 ? ` • ${liveTokPerSec} tok/s` : ""}
+                    </span>
+                  </div>
                 </div>
               )}
               <div ref={chatEndRef} />

@@ -14,7 +14,7 @@ import { getLcscComponentDetails, searchCatalogComponents } from "./server/lcsc.
 import { setupScannerWebSocket, getLocalNetworkAddresses } from "./server/scannerWs.ts";
 import { estimateComponentPrice } from "./server/autoPrice.ts";
 import { getOllamaStatus, extractComponentValueWithOllama } from "./src/lib/ollama.ts";
-import { normalizeElectronicUnit } from "./src/lib/units.ts";
+import { splitValueAndUnit } from "./src/lib/units.ts";
 import { aiAgent } from "./server/aiAgent.ts";
 
 dotenv.config();
@@ -437,13 +437,9 @@ async function startServer() {
       if (data.description) {
         data.description = data.description.replace(/\\n/g, '\n');
       }
-      if (data.value) {
-        data.value = String(data.value).trim();
-        data.unit = normalizeElectronicUnit(data.unit);
-      } else {
-        data.value = null;
-        data.unit = null;
-      }
+      const split = splitValueAndUnit(data.value, data.unit);
+      data.value = split.value;
+      data.unit = split.unit;
 
       res.json(data);
     } catch (error: any) {
@@ -529,9 +525,20 @@ async function startServer() {
         Boolean(includeInventoryContext),
         (token) => {
           res.write(`data: ${JSON.stringify({ token })}\n\n`);
+        },
+        (statusInfo) => {
+          res.write(`data: ${JSON.stringify({ status: statusInfo })}\n\n`);
         }
       );
-      res.write(`data: ${JSON.stringify({ done: true, durationMs: result.durationMs, model: result.model })}\n\n`);
+      res.write(
+        `data: ${JSON.stringify({
+          done: true,
+          durationMs: result.durationMs,
+          model: result.model,
+          evalCount: result.evalCount,
+          tokensPerSec: result.tokensPerSec,
+        })}\n\n`
+      );
       res.end();
     } catch (err: any) {
       res.write(`data: ${JSON.stringify({ error: err.message || "Qwen chat stream failed" })}\n\n`);

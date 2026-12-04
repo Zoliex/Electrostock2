@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { getOllamaStatus, extractComponentValueWithOllama } from "../src/lib/ollama.ts";
-import { normalizeElectronicUnit } from "../src/lib/units.ts";
+import { normalizeElectronicUnit, splitValueAndUnit } from "../src/lib/units.ts";
 
 const DIRECTUS_TOKEN = "MprhfY1x9EXUx-JIcxMnUzF6jY3lyC-Y";
 const DEFAULT_OLLAMA_URL = process.env.OLLAMA_URL || "http://127.0.0.1:11434";
@@ -62,6 +62,9 @@ class LocalAiAgent {
   private isBusy = false;
   private currentTask: string | null = null;
   private loopTimer: NodeJS.Timeout | null = null;
+  private activeBgAbort: AbortController | null = null;
+  private chatActive = false;
+  private preemptedByChat = false;
 
   constructor() {
     this.state = this.loadState();
@@ -71,10 +74,28 @@ class LocalAiAgent {
     try {
       if (fs.existsSync(STATE_FILE)) {
         const raw = JSON.parse(fs.readFileSync(STATE_FILE, "utf-8"));
+        const rawProposals: AgentProposal[] = Array.isArray(raw.proposals) ? raw.proposals : [];
+        const sanitizedProposals = rawProposals
+          .filter((p) => {
+            if (p.type === "category_merge" && p.status === "pending") {
+              return !this.hasConflictingSubtypeKeywords(
+                `${p.sourceCategoryName || ""} ${p.sourceSubcategory || ""}`,
+                `${p.targetCategoryName || ""} ${p.targetSubcategory || ""}`
+              );
+            }
+            return true;
+          })
+          .map((p) => {
+            if (p.type === "value_unit" && p.proposedValue) {
+              const split = splitValueAndUnit(p.proposedValue, p.proposedUnit);
+              return { ...p, proposedValue: split.value, proposedUnit: split.unit };
+            }
+            return p;
+          });
         return {
           autoLoopEnabled: raw.autoLoopEnabled !== false,
           lastWeeklyAuditAt: raw.lastWeeklyAuditAt || null,
-          proposals: Array.isArray(raw.proposals) ? raw.proposals : [],
+          proposals: sanitizedProposals,
           debugLogs: Array.isArray(raw.debugLogs) ? raw.debugLogs.slice(0, 40) : [],
         };
       }
@@ -164,9 +185,9 @@ class LocalAiAgent {
   }
 
   async runTick() {
-    if (!this.state.autoLoopEnabled || this.isBusy) return;
+    if (!this.state.autoLoopEnabled || this.isBusy || this.chatActive) return;
     const ollama = await getOllamaStatus();
-    if (!ollama.available) return;
+    if (!ollama.available || this.chatActive) return;
 
     // 1. Check if weekly category merge audit is due
     const lastAuditMs = this.state.lastWeeklyAuditAt
@@ -182,9 +203,11 @@ class LocalAiAgent {
   }
 
   async analyzeNextUnvaluedComponent(model: string) {
-    if (this.isBusy) return;
+    if (this.isBusy || this.chatActive) return;
     this.isBusy = true;
     this.currentTask = "Scanning for components missing value/unit...";
+    const bgController = new AbortController();
+    this.activeBgAbort = bgController;
 
     try {
       const resp = await this.directusFetch(
@@ -221,8 +244,13 @@ class LocalAiAgent {
             category: candidate.type?.name || "",
             packageName: candidate.package?.name || "",
           },
-          model
+          model,
+          bgController.signal
         );
+
+        const cleanSplit = splitValueAndUnit(result.value, result.unit);
+        result.value = cleanSplit.value;
+        result.unit = cleanSplit.unit;
 
         this.pushDebugLog({
           id: `dbg-${Date.now()}`,
@@ -266,6 +294,10 @@ class LocalAiAgent {
         }
         this.saveState();
       } catch (err: any) {
+        if (err?.name === "AbortError" || bgController.signal.aborted) {
+          // Preempted by chat — do not record as error or dismissed so it retries later
+          return;
+        }
         this.pushDebugLog({
           id: `dbg-${Date.now()}`,
           timestamp: new Date().toISOString(),
@@ -278,6 +310,7 @@ class LocalAiAgent {
         });
       }
     } finally {
+      if (this.activeBgAbort === bgController) this.activeBgAbort = null;
       this.isBusy = false;
       this.currentTask = null;
     }
@@ -301,14 +334,40 @@ class LocalAiAgent {
     return union > 0 ? inter / union : 0;
   }
 
+  private hasConflictingSubtypeKeywords(textA: string, textB: string): boolean {
+    const a = textA.toLowerCase();
+    const b = textB.toLowerCase();
+    const exclusiveGroups = [
+      ["schottky", "zener", "tvs", "esd", "rectifier", "bridge", "switching", "photodiode", "varactor", "laser", "triac", "scr", "thyristor"],
+      ["npn", "pnp", "nmos", "pmos", "mosfet", "jfet", "igbt", "darlington"],
+      ["ceramic", "mlcc", "electrolytic", "tantalum", "film", "polypropylene", "polyester", "supercapacitor", "mica"],
+      ["0201", "0402", "0603", "0805", "1206", "1210", "2512", "sot-23", "sot23", "to-220", "to-92", "qfn", "lqfp", "soic", "dip", "tssop"],
+      ["buck", "boost", "ldo", "linear"],
+      ["red", "green", "blue", "white", "yellow", "amber", "rgb", "ir", "uv"],
+    ];
+
+    for (const group of exclusiveGroups) {
+      const hitsA = group.filter((kw) => new RegExp(`\\b${kw}\\b`, "i").test(a));
+      const hitsB = group.filter((kw) => new RegExp(`\\b${kw}\\b`, "i").test(b));
+      if (hitsA.length > 0 && hitsB.length > 0) {
+        const same = hitsA.some((kw) => hitsB.includes(kw));
+        if (!same) return true;
+      }
+    }
+    return false;
+  }
+
   async runCategoryMergeAudit(forcedModel?: string) {
-    if (this.isBusy) return;
+    if (this.isBusy || this.chatActive) return;
     const ollama = await getOllamaStatus();
     if (!ollama.available) throw new Error("Ollama unavailable");
     const model = forcedModel || ollama.model || DEFAULT_OLLAMA_MODEL;
 
     this.isBusy = true;
     this.currentTask = "Running weekly category similarity audit with Qwen...";
+    const bgController = new AbortController();
+    this.activeBgAbort = bgController;
+    let wasAborted = false;
 
     try {
       const [typesResp, compsResp] = await Promise.all([
@@ -346,6 +405,11 @@ class LocalAiAgent {
 
           // Rule 1: Never merge a generic parent (empty subcategory) with a specific subcategory
           if ((subA && !subB) || (!subA && subB)) continue;
+
+          // Rule 2: Never merge distinct technical subtypes (e.g. Schottky vs Zener, NPN vs PNP, 0805 vs 0603)
+          if (this.hasConflictingSubtypeKeywords(`${a.name || ""} ${subA}`, `${b.name || ""} ${subB}`)) {
+            continue;
+          }
 
           const parentSim = this.stringSimilarity(a.name || "", b.name || "");
 
@@ -393,17 +457,19 @@ class LocalAiAgent {
         const tgtSamples = samplesByType.get(Number(target.id)) || [];
 
         const prompt = `Compare these two electronics inventory categories/subcategories:
-Category A: "${source.name}"${source.subcategory ? ` > "${source.subcategory}"` : ""} [${srcCount} items, examples: ${srcSamples.join(", ") || "none"}]
-Category B: "${target.name}"${target.subcategory ? ` > "${target.subcategory}"` : ""} [${tgtCount} items, examples: ${tgtSamples.join(", ") || "none"}]
+Category A (Source -> will be deleted): "${source.name}"${source.subcategory ? ` > "${source.subcategory}"` : " (no subcategory)"} [${srcCount} items, examples: ${srcSamples.join(", ") || "none"}]
+Category B (Target -> will be kept): "${target.name}"${target.subcategory ? ` > "${target.subcategory}"` : " (no subcategory)"} [${tgtCount} items, examples: ${tgtSamples.join(", ") || "none"}]
 
-Are they true duplicates or spelling variants that should be merged? Say false if they represent distinct types (e.g. Zener vs Schottky, 0805 vs 0603).
-Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason": string (<=15 words)}`;
+Merge ONLY if they represent the EXACT SAME component type with redundant/duplicate naming (e.g. "Diode > Schottky" & "Diode > Schottky Surface Mount", or "Resistor" & "Resistors").
+NEVER merge distinct functional types (e.g. Diode > Schottky vs Diode > Zener, NPN vs PNP, Ceramic vs Electrolytic, 0805 vs 0603).
+Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason": string (<=18 words)}`;
 
         const started = Date.now();
         try {
           const res = await fetch(`${DEFAULT_OLLAMA_URL}/api/chat`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
+            signal: bgController.signal,
             body: JSON.stringify({
               model,
               stream: false,
@@ -448,6 +514,10 @@ Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason
             });
           }
         } catch (err: any) {
+          if (err?.name === "AbortError" || bgController.signal.aborted) {
+            wasAborted = true;
+            break;
+          }
           this.pushDebugLog({
             id: `dbg-${Date.now()}`,
             timestamp: new Date().toISOString(),
@@ -461,9 +531,12 @@ Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason
         }
       }
 
-      this.state.lastWeeklyAuditAt = new Date().toISOString();
-      this.saveState();
+      if (!wasAborted) {
+        this.state.lastWeeklyAuditAt = new Date().toISOString();
+        this.saveState();
+      }
     } finally {
+      if (this.activeBgAbort === bgController) this.activeBgAbort = null;
       this.isBusy = false;
       this.currentTask = null;
     }
@@ -474,11 +547,12 @@ Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason
     if (!proposal) throw new Error("Proposal not found");
 
     if (proposal.type === "value_unit" && proposal.componentId) {
-      const finalVal =
+      const rawVal =
         overrideValue !== undefined ? overrideValue.trim() || null : proposal.proposedValue || null;
-      const finalUnit = finalVal
-        ? normalizeElectronicUnit(overrideUnit !== undefined ? overrideUnit : proposal.proposedUnit)
-        : null;
+      const rawUnit = overrideUnit !== undefined ? overrideUnit : proposal.proposedUnit;
+      const split = splitValueAndUnit(rawVal, rawUnit);
+      const finalVal = split.value;
+      const finalUnit = finalVal ? split.unit : null;
 
       await this.directusFetch(`/items/components/${proposal.componentId}`, {
         method: "PATCH",
@@ -593,91 +667,135 @@ Low Stock: ${low.map((c) => `${c.name} (${c.quantity_available})`).join(", ") ||
   async streamChatWithQwen(
     messages: { role: "user" | "assistant"; content: string }[],
     includeInventoryContext: boolean,
-    onChunk: (token: string) => void
+    onChunk: (token: string) => void,
+    onStatus?: (status: { type: string; interruptedTask?: string | null }) => void
   ) {
-    const ollama = await getOllamaStatus();
-    if (!ollama.available) throw new Error("Local Ollama is offline");
-    const model = ollama.model || DEFAULT_OLLAMA_MODEL;
+    this.chatActive = true;
+    try {
+      // Preempt any running background Ollama task so Chat gets immediate priority
+      if (this.isBusy) {
+        const interruptedTask = this.currentTask;
+        this.preemptedByChat = true;
+        this.activeBgAbort?.abort();
+        onStatus?.({ type: "preempted", interruptedTask });
 
-    let systemPrompt =
-      "You are Qwen, a helpful electronics hardware & inventory assistant running locally on an ElectroStock Raspberry Pi 4. Answer concisely in the user's language (French or English).";
+        const deadline = Date.now() + 2000;
+        while (this.isBusy && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+      }
 
-    if (includeInventoryContext) {
-      try {
-        const [compsResp, typesResp] = await Promise.all([
-          this.directusFetch("/items/components?fields=id,name,quantity_available,value,unit&limit=40&sort=-id"),
-          this.directusFetch("/items/components_types?fields=id,name,subcategory&limit=30"),
-        ]);
-        const comps: any[] = compsResp?.data || [];
-        const types: any[] = typesResp?.data || [];
-        const low = comps.filter((c) => (c.quantity_available || 0) <= 5).slice(0, 8);
-        systemPrompt += `\n\nLive Inventory Snapshot (recent 40 items shown):
+      const ollama = await getOllamaStatus();
+      if (!ollama.available) throw new Error("Local Ollama is offline");
+      const model = ollama.model || DEFAULT_OLLAMA_MODEL;
+
+      let systemPrompt =
+        "You are Qwen, a helpful electronics hardware & inventory assistant running locally on an ElectroStock Raspberry Pi 4. Answer concisely in the user's language (French or English).";
+
+      if (includeInventoryContext) {
+        try {
+          const [compsResp, typesResp] = await Promise.all([
+            this.directusFetch("/items/components?fields=id,name,quantity_available,value,unit&limit=40&sort=-id"),
+            this.directusFetch("/items/components_types?fields=id,name,subcategory&limit=30"),
+          ]);
+          const comps: any[] = compsResp?.data || [];
+          const types: any[] = typesResp?.data || [];
+          const low = comps.filter((c) => (c.quantity_available || 0) <= 5).slice(0, 8);
+          systemPrompt += `\n\nLive Inventory Snapshot (recent 40 items shown):
 Categories: ${types.map((t) => t.name + (t.subcategory ? `/${t.subcategory}` : "")).join(", ")}
 Recent Parts: ${comps.slice(0, 20).map((c) => `${c.name}${c.value ? ` (${c.value}${c.unit || ""})` : ""} [qty:${c.quantity_available}]`).join("; ")}
 Low Stock: ${low.map((c) => `${c.name} (${c.quantity_available})`).join(", ") || "None"}`;
-      } catch {
-        // Ignore context fetch errors
-      }
-    }
-
-    const started = Date.now();
-    const res = await fetch(`${DEFAULT_OLLAMA_URL}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model,
-        stream: true,
-        keep_alive: "10m",
-        options: { temperature: 0.4, num_predict: 450 },
-        messages: [{ role: "system", content: systemPrompt }, ...messages],
-      }),
-    });
-
-    if (!res.ok || !res.body) {
-      const txt = await res.text().catch(() => "");
-      throw new Error(`Ollama error ${res.status}: ${txt}`);
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let fullReply = "";
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        try {
-          const parsed = JSON.parse(trimmed);
-          const token = parsed?.message?.content;
-          if (token) {
-            fullReply += token;
-            onChunk(token);
-          }
         } catch {
-          // Ignore partial JSON lines
+          // Ignore context fetch errors
         }
       }
+
+      const started = Date.now();
+      const res = await fetch(`${DEFAULT_OLLAMA_URL}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          stream: true,
+          keep_alive: "10m",
+          options: { temperature: 0.4, num_predict: 450 },
+          messages: [{ role: "system", content: systemPrompt }, ...messages],
+        }),
+      });
+
+      if (!res.ok || !res.body) {
+        const txt = await res.text().catch(() => "");
+        throw new Error(`Ollama error ${res.status}: ${txt}`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let fullReply = "";
+      let streamedChunks = 0;
+      let firstTokenAt: number | null = null;
+      let evalCount = 0;
+      let evalDurationNs = 0;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          try {
+            const parsed = JSON.parse(trimmed);
+            const token = parsed?.message?.content;
+            if (token) {
+              if (firstTokenAt === null) firstTokenAt = Date.now();
+              streamedChunks += 1;
+              fullReply += token;
+              onChunk(token);
+            }
+            if (parsed?.done) {
+              if (typeof parsed.eval_count === "number") evalCount = parsed.eval_count;
+              if (typeof parsed.eval_duration === "number") evalDurationNs = parsed.eval_duration;
+            }
+          } catch {
+            // Ignore partial JSON lines
+          }
+        }
+      }
+
+      const durationMs = Date.now() - started;
+      const finalTokens = evalCount > 0 ? evalCount : streamedChunks;
+      const tokensPerSec =
+        evalCount > 0 && evalDurationNs > 0
+          ? Number((evalCount / (evalDurationNs / 1e9)).toFixed(1))
+          : firstTokenAt && finalTokens > 0
+          ? Number((finalTokens / Math.max(0.2, (Date.now() - firstTokenAt) / 1000)).toFixed(1))
+          : 0;
+
+      this.pushDebugLog({
+        id: `dbg-${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        task: "Qwen Live Chat",
+        model,
+        durationMs,
+        prompt: messages[messages.length - 1]?.content || "",
+        rawResponse: fullReply,
+      });
+
+      return { reply: fullReply, model, durationMs, evalCount: finalTokens, tokensPerSec };
+    } finally {
+      this.chatActive = false;
+      if (this.preemptedByChat) {
+        this.preemptedByChat = false;
+        // Resume interrupted background agent task from the beginning
+        setTimeout(() => {
+          this.runTick().catch((e) => console.warn("[AI Agent] Resume tick error:", e));
+        }, 800);
+      }
     }
-
-    const durationMs = Date.now() - started;
-    this.pushDebugLog({
-      id: `dbg-${Date.now()}`,
-      timestamp: new Date().toISOString(),
-      task: "Qwen Live Chat",
-      model,
-      durationMs,
-      prompt: messages[messages.length - 1]?.content || "",
-      rawResponse: fullReply,
-    });
-
-    return { reply: fullReply, model, durationMs };
   }
 }
 
