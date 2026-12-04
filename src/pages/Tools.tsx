@@ -596,37 +596,56 @@ export function Tools() {
                           </div>
 
                           {p.type === "category_merge" ? (
-                            <div className="space-y-1.5">
+                            <div className="space-y-2.5">
                               <p className="text-sm font-bold text-slate-900 dark:text-white">
-                                Merge &ldquo;{p.sourceCategoryName}
-                                {p.sourceSubcategory ? ` › ${p.sourceSubcategory}` : ""}&rdquo;{" "}
-                                <span className="font-mono text-xs text-amber-400">
-                                  ({p.affectedCount ?? 0} parts)
-                                </span>{" "}
-                                → &ldquo;{p.targetCategoryName}
-                                {p.targetSubcategory ? ` › ${p.targetSubcategory}` : ""}&rdquo;{" "}
-                                {p.targetCount !== undefined && (
-                                  <span className="font-mono text-xs text-blue-400">
-                                    ({p.targetCount} parts)
-                                  </span>
-                                )}
+                                Merge duplicate{" "}
+                                {p.sourceSubcategory ? "subcategories" : "categories"}
                               </p>
-                              {(p.sourceSamples?.length || p.targetSamples?.length) && (
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] font-mono text-slate-400 pt-0.5">
-                                  {p.sourceSamples && p.sourceSamples.length > 0 && (
-                                    <div className="rounded-lg bg-slate-100/70 dark:bg-white/[0.03] px-2.5 py-1.5 truncate">
-                                      <span className="text-slate-500">From:</span>{" "}
-                                      {p.sourceSamples.join(", ")}
-                                    </div>
-                                  )}
-                                  {p.targetSamples && p.targetSamples.length > 0 && (
-                                    <div className="rounded-lg bg-slate-100/70 dark:bg-white/[0.03] px-2.5 py-1.5 truncate">
-                                      <span className="text-slate-500">Into:</span>{" "}
-                                      {p.targetSamples.join(", ")}
-                                    </div>
-                                  )}
+
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+                                {/* Source Category Card */}
+                                <div className="rounded-xl border border-rose-500/25 bg-rose-500/[0.06] p-3 space-y-1">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-rose-400">
+                                      Source (Will be deleted)
+                                    </span>
+                                    <span className="font-mono text-[11px] text-slate-400">
+                                      ID #{p.sourceCategoryId} • {p.affectedCount ?? 0} parts
+                                    </span>
+                                  </div>
+                                  <p className="font-bold text-slate-900 dark:text-white">
+                                    {p.sourceCategoryName}
+                                    {p.sourceSubcategory ? ` › ${p.sourceSubcategory}` : ""}
+                                  </p>
+                                  <p className="text-[11px] font-mono text-slate-400 truncate">
+                                    {p.sourceSamples && p.sourceSamples.length > 0
+                                      ? `Examples: ${p.sourceSamples.join(", ")}`
+                                      : "No sample components"}
+                                  </p>
                                 </div>
-                              )}
+
+                                {/* Target Category Card */}
+                                <div className="rounded-xl border border-blue-500/25 bg-blue-500/[0.06] p-3 space-y-1">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-blue-400">
+                                      Target (Will keep & receive)
+                                    </span>
+                                    <span className="font-mono text-[11px] text-slate-400">
+                                      ID #{p.targetCategoryId} • {p.targetCount ?? 0} →{" "}
+                                      {(p.targetCount ?? 0) + (p.affectedCount ?? 0)} parts
+                                    </span>
+                                  </div>
+                                  <p className="font-bold text-slate-900 dark:text-white">
+                                    {p.targetCategoryName}
+                                    {p.targetSubcategory ? ` › ${p.targetSubcategory}` : ""}
+                                  </p>
+                                  <p className="text-[11px] font-mono text-slate-400 truncate">
+                                    {p.targetSamples && p.targetSamples.length > 0
+                                      ? `Examples: ${p.targetSamples.join(", ")}`
+                                      : "No sample components"}
+                                  </p>
+                                </div>
+                              </div>
                             </div>
                           ) : (
                             <p className="text-sm font-bold text-slate-900 dark:text-white">

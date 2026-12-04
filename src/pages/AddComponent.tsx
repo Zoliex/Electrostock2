@@ -858,7 +858,9 @@ export function AddComponent() {
         category: catMatch.matched ? String(catMatch.matched.id) : prev.category,
         subcategory: catMatch.matched ? catMatch.matched.subcategory || "" : prev.subcategory,
         pkg: pkgMatch.matched ? String(pkgMatch.matched.id) : prev.pkg,
-        packetReference: prev.packetReference || data.packet_reference || ""
+        packetReference: prev.packetReference || data.packet_reference || "",
+        value: prev.value || data.value || "",
+        unit: prev.value ? prev.unit : data.unit || prev.unit || ""
       }));
 
       if (data.keywords && Array.isArray(data.keywords)) {
@@ -1476,8 +1478,8 @@ export function AddComponent() {
 
   return (
     <>
-      <main className="flex flex-1 justify-center py-6 sm:py-8 px-4 sm:px-6 lg:px-12 pb-28">
-        <div className="layout-content-container flex flex-col max-w-[1060px] flex-1 space-y-6">
+      <main className="flex flex-1 justify-center py-6 sm:py-8 px-4 sm:px-6 lg:px-12 pb-36">
+        <div className="layout-content-container flex flex-col max-w-[1060px] flex-1 space-y-7">
           {/* Clean Minimalist Page Header */}
           <div className="flex flex-wrap justify-between items-center gap-3">
             <h1 className="text-slate-900 dark:text-white text-2xl sm:text-3xl font-extrabold tracking-tight">

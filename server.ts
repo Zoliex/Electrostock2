@@ -14,6 +14,7 @@ import { getLcscComponentDetails, searchCatalogComponents } from "./server/lcsc.
 import { setupScannerWebSocket, getLocalNetworkAddresses } from "./server/scannerWs.ts";
 import { estimateComponentPrice } from "./server/autoPrice.ts";
 import { getOllamaStatus, extractComponentValueWithOllama } from "./src/lib/ollama.ts";
+import { normalizeElectronicUnit } from "./src/lib/units.ts";
 import { aiAgent } from "./server/aiAgent.ts";
 
 dotenv.config();
@@ -396,6 +397,9 @@ async function startServer() {
            - If no existing package matches, suggest a clean, standard electronic package name (e.g. "QFN-56", "SOIC-8", "SMD 0402", "SOT-23-5") without verbose CAD dimensions like "_L7.0-W7.0-P0.4-EP".
         5. Keywords rules:
            - Provide 5 to 8 concise, relevant technical search keywords (e.g. component type, interface, core family, voltage/value, manufacturer, function).
+        6. Primary Value & Unit rules:
+           - If the component has a defining scalar electrical value (e.g., resistance 10 kΩ, capacitance 220 µF, inductance 10 µH, regulator voltage 3.3 V, crystal frequency 16 MHz), extract "value" as a clean number string (e.g. "10", "220", "4.7") and "unit" from: "mΩ", "Ω", "kΩ", "MΩ", "pF", "nF", "µF", "mF", "F", "nH", "µH", "mH", "H", "mV", "V", "mA", "A", "mW", "W", "Hz", "kHz", "MHz", "GHz", "KB", "MB", "pins", "%".
+           - If it is a generic IC, connector, LED, switch, or module without a single defining scalar value, set both "value" and "unit" to null.
        
         ${onlyClassification ? 'Provide a brief summary in description.' : `Provide a detailed technical description for an inventory system in Markdown format.
         IMPORTANT FORMATTING RULES:
@@ -418,7 +422,9 @@ async function startServer() {
               subcategory: { type: "STRING", description: "Exact matching subcategory for the category, or a concise new subcategory name" },
               package: { type: "STRING", description: "Exact matching package from the available list, or a clean standard package name" },
               keywords: { type: "ARRAY", items: { type: "STRING" }, description: "Relevant technical keywords" },
-              packet_reference: { type: "STRING", description: "A likely manufacturer part number or reference" }
+              packet_reference: { type: "STRING", description: "A likely manufacturer part number or reference" },
+              value: { type: "STRING", nullable: true, description: "Primary numeric electrical value (e.g. '10', '4.7', '220') or null if not applicable" },
+              unit: { type: "STRING", nullable: true, description: "Standard electronic unit (e.g. 'kΩ', 'µF', 'µH', 'V', 'MHz') or null" }
             },
             required: ["description", "category", "subcategory", "package", "keywords"]
           }
@@ -430,6 +436,13 @@ async function startServer() {
 
       if (data.description) {
         data.description = data.description.replace(/\\n/g, '\n');
+      }
+      if (data.value) {
+        data.value = String(data.value).trim();
+        data.unit = normalizeElectronicUnit(data.unit);
+      } else {
+        data.value = null;
+        data.unit = null;
       }
 
       res.json(data);

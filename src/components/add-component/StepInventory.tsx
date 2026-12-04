@@ -509,18 +509,29 @@ export const StepInventory: React.FC<StepInventoryProps> = ({
               <span className="text-slate-400 font-bold uppercase tracking-wider text-[10px] block">
                 Storage Target
               </span>
-              <div className="p-3.5 rounded-xl bg-cyan-500/8 border border-cyan-500/25 space-y-1.5">
-                <div className="flex justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">Box:</span>
-                  <span className="font-mono font-bold text-slate-900 dark:text-white">
-                    {selectedLocation
-                      ? `${selectedLocation.name} (${selectedLocation.unique_id})`
-                      : "Select box"}
-                  </span>
+              <div className="p-3.5 rounded-xl bg-blue-500/[0.06] border border-blue-500/20 space-y-2">
+                <div className="flex items-start justify-between gap-4">
+                  <span className="text-slate-500 dark:text-slate-400 shrink-0">Box:</span>
+                  <div className="text-right min-w-0">
+                    {selectedLocation ? (
+                      <>
+                        <div className="font-semibold text-slate-900 dark:text-white leading-snug break-words">
+                          {selectedLocation.name}
+                        </div>
+                        <div className="font-mono text-[11px] text-slate-400 mt-0.5">
+                          {selectedLocation.unique_id}
+                        </div>
+                      </>
+                    ) : (
+                      <span className="font-mono font-semibold text-slate-400">
+                        Select box
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">Qty:</span>
-                  <span className="font-mono font-bold text-cyan-500">
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-slate-500 dark:text-slate-400 shrink-0">Qty:</span>
+                  <span className="font-mono font-bold text-blue-400 text-right">
                     {isBatchMode
                       ? `${
                           batchItems.filter((i) => i.value.trim()).length
@@ -528,11 +539,11 @@ export const StepInventory: React.FC<StepInventoryProps> = ({
                       : `${formData.quantity} pcs`}
                   </span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-slate-500 dark:text-slate-400 shrink-0">
                     Scanned SKUs:
                   </span>
-                  <span className="font-mono font-bold text-slate-700 dark:text-slate-200">
+                  <span className="font-mono font-bold text-slate-700 dark:text-slate-200 text-right">
                     {barcodes.length}
                   </span>
                 </div>

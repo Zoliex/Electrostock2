@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import {
   Settings,
   Zap,
@@ -90,53 +90,6 @@ export const StepBasics: React.FC<StepBasicsProps> = ({
   errors,
   onAdvanceStep,
 }) => {
-  const [isDetectingValue, setIsDetectingValue] = useState(false);
-
-  const handleDetectValueWithOllama = async () => {
-    if (!formData.name.trim()) {
-      toast.error("Please enter a component name first");
-      return;
-    }
-    setIsDetectingValue(true);
-    try {
-      const catObj = categories.find((c) => c.id === Number(formData.category));
-      const pkgObj = packages.find((p) => p.id === Number(formData.pkg));
-      const res = await fetch("/api/ollama/extract-value", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          component: {
-            name: formData.name,
-            description: formData.description,
-            category: catObj?.name || "",
-            packageName: pkgObj?.name || "",
-          },
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Ollama extraction failed");
-
-      onInputChange({
-        target: { name: "value", value: data.value || "" },
-      } as React.ChangeEvent<HTMLInputElement>);
-      onInputChange({
-        target: { name: "unit", value: data.unit || "" },
-      } as React.ChangeEvent<HTMLSelectElement>);
-
-      if (data.value) {
-        toast.success(
-          `Detected ${data.value}${data.unit ? " " + data.unit : ""} (${data.confidence}% conf)`
-        );
-      } else {
-        toast.info("No scalar value needed for this component");
-      }
-    } catch (err: any) {
-      toast.error(err.message || "Local Ollama not available");
-    } finally {
-      setIsDetectingValue(false);
-    }
-  };
-
   const {
     isResistor,
     isInductor,
@@ -219,21 +172,16 @@ export const StepBasics: React.FC<StepBasicsProps> = ({
   ];
 
   return (
-    <CardSpotlight className="p-5 sm:p-8 space-y-6">
+    <CardSpotlight className="p-6 sm:p-8 space-y-6">
       {/* Header & Smart Lookup Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 dark:border-white/10 pb-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-1">
         <div className="flex items-center gap-3">
-          <div className="flex size-10 items-center justify-center rounded-xl bg-cyan-500/15 border border-cyan-500/25 text-cyan-500">
-            <Settings className="w-5 h-5" />
+          <div className="flex size-9 items-center justify-center rounded-xl bg-blue-500/12 border border-blue-500/20 text-blue-500 dark:text-blue-300">
+            <Settings className="w-4 h-4" />
           </div>
-          <div>
-            <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-              Identification & Basics
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              MPN / designation, category, footprint package, and search tags
-            </p>
-          </div>
+          <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+            Identification & Basics
+          </h2>
         </div>
 
         <div className="w-full sm:w-auto flex flex-wrap items-center gap-2">
@@ -892,31 +840,12 @@ export const StepBasics: React.FC<StepBasicsProps> = ({
         </div>
 
         {/* Component Value & Unit (Optional) */}
-        <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.02] p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                Primary Electrical Value & Unit (Optional)
-              </span>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Leave empty for ICs, connectors, or modules without a scalar value.
-              </p>
-            </div>
-            <GradientPillButton
-              type="button"
-              variant="secondary"
-              size="xs"
-              disabled={isDetectingValue || !formData.name.trim()}
-              onClick={handleDetectValueWithOllama}
-              title="Use local Ollama AI on Raspberry Pi to detect value & unit"
-            >
-              {isDetectingValue ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="w-3.5 h-3.5 text-blue-500" />
-              )}
-              <span>{isDetectingValue ? "Analyzing..." : "Detect with Local AI"}</span>
-            </GradientPillButton>
+        <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.02] p-4 sm:p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+              Primary Electrical Value & Unit{" "}
+              <span className="font-normal text-slate-400">(optional, auto-filled by Gemini AI)</span>
+            </span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
