@@ -495,13 +495,23 @@ async function startServer() {
     }
   });
 
+  app.post("/api/ollama/warmup", async (req, res) => {
+    const { model } = req.body || {};
+    const result = await aiAgent.warmupModel(typeof model === "string" ? model : undefined);
+    res.json(result);
+  });
+
   app.post("/api/ollama/chat", async (req, res) => {
-    const { messages, includeInventoryContext } = req.body || {};
+    const { messages, includeInventoryContext, model } = req.body || {};
     if (!Array.isArray(messages) || messages.length === 0) {
       return res.status(400).json({ error: "Messages array is required" });
     }
     try {
-      const result = await aiAgent.chatWithQwen(messages, Boolean(includeInventoryContext));
+      const result = await aiAgent.chatWithQwen(
+        messages,
+        Boolean(includeInventoryContext),
+        typeof model === "string" ? model : undefined
+      );
       res.json(result);
     } catch (err: any) {
       res.status(500).json({ error: err.message || "Qwen chat failed" });
@@ -509,7 +519,7 @@ async function startServer() {
   });
 
   app.post("/api/ollama/chat-stream", async (req, res) => {
-    const { messages, includeInventoryContext } = req.body || {};
+    const { messages, includeInventoryContext, model } = req.body || {};
     if (!Array.isArray(messages) || messages.length === 0) {
       return res.status(400).json({ error: "Messages array is required" });
     }
@@ -528,7 +538,8 @@ async function startServer() {
         },
         (statusInfo) => {
           res.write(`data: ${JSON.stringify({ status: statusInfo })}\n\n`);
-        }
+        },
+        typeof model === "string" ? model : undefined
       );
       res.write(
         `data: ${JSON.stringify({

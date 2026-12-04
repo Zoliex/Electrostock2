@@ -66,7 +66,7 @@ interface AgentDebugLog {
 }
 
 interface AgentStateResponse {
-  ollama: { available: boolean; model: string; error?: string };
+  ollama: { available: boolean; model: string; models?: string[]; error?: string };
   autoLoopEnabled: boolean;
   isBusy: boolean;
   currentTask: string | null;
@@ -94,11 +94,13 @@ export function Tools() {
   >([]);
   const [chatInput, setChatInput] = useState("");
   const [includeContext, setIncludeContext] = useState(true);
+  const [selectedChatModel, setSelectedChatModel] = useState<string>("");
   const [isChatting, setIsChatting] = useState(false);
   const [chatElapsedSec, setChatElapsedSec] = useState(0);
   const [liveTokPerSec, setLiveTokPerSec] = useState<number>(0);
   const [preemptedNotice, setPreemptedNotice] = useState<string | null>(null);
-  const chatEndRef = useRef<HTMLDivElement>(null);
+  const chatContainerRef = useRef<HTMLDivElement>(null);
+  const shouldAutoScrollRef = useRef<boolean>(true);
 
   // Auto-Price State
   const [isPricingOpen, setIsPricingOpen] = useState(false);
@@ -126,9 +128,31 @@ export function Tools() {
     return () => clearInterval(timer);
   }, [activeTab]);
 
+  // Default chat model & pre-warm in RAM when opening Chat tab
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chatMessages]);
+    const models = agentState?.ollama?.models || [];
+    if (!selectedChatModel && models.length > 0) {
+      const fastModel = models.find((m) => m.includes("0.5b")) || agentState?.ollama?.model || models[0];
+      setSelectedChatModel(fastModel);
+    }
+  }, [agentState?.ollama?.models, agentState?.ollama?.model, selectedChatModel]);
+
+  useEffect(() => {
+    if (activeTab !== "chat" || !selectedChatModel) return;
+    fetch("/api/ollama/warmup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: selectedChatModel }),
+    }).catch(() => {});
+  }, [activeTab, selectedChatModel]);
+
+  useEffect(() => {
+    if (activeTab !== "chat" || !shouldAutoScrollRef.current) return;
+    const el = chatContainerRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [chatMessages, activeTab]);
 
   useEffect(() => {
     if (!isChatting) {
@@ -236,6 +260,7 @@ export function Tools() {
       { role: "user" as const, content: text },
     ];
 
+    shouldAutoScrollRef.current = true;
     setChatMessages((prev) => [
       ...prev,
       { role: "user", content: text },
@@ -256,6 +281,7 @@ export function Tools() {
         body: JSON.stringify({
           messages: historyPayload,
           includeInventoryContext: includeContext,
+          model: selectedChatModel || undefined,
         }),
       });
 
@@ -814,35 +840,59 @@ export function Tools() {
 
       {/* TAB 2: LOCAL CHAT WITH QWEN */}
       {activeTab === "chat" && (
-        <div className="max-w-4xl mx-auto w-full px-4 sm:px-6 pb-10 flex-1 flex flex-col">
-          <CardSpotlight className="flex-1 flex flex-col min-h-[540px] max-h-[75vh] overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <Bot className="w-4 h-4 text-blue-500" />
-                <span className="text-sm font-bold text-slate-900 dark:text-white">
-                  Chat with Local Qwen (1.5B)
-                </span>
-                {agentState?.isBusy && !isChatting && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-[11px] font-mono text-amber-400">
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                    <span className="truncate max-w-[260px]">
-                      BG active: {agentState.currentTask || "Analyzing"} (auto-pauses on send)
-                    </span>
+        <div className="max-w-[1440px] mx-auto w-full px-4 sm:px-6 lg:px-8 pb-6 flex-1 flex flex-col min-h-0">
+          <CardSpotlight className="flex-1 flex flex-col overflow-hidden">
+            <div className="flex flex-col h-[calc(100vh-205px)] min-h-[520px]">
+              <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <Bot className="w-4 h-4 text-blue-500" />
+                  <span className="text-sm font-bold text-slate-900 dark:text-white">
+                    Chat with Local Qwen
                   </span>
-                )}
+                  {agentState?.ollama?.models && agentState.ollama.models.length > 0 && (
+                    <select
+                      value={selectedChatModel || agentState.ollama.model}
+                      onChange={(e) => setSelectedChatModel(e.target.value)}
+                      disabled={isChatting}
+                      className="h-7 px-2.5 rounded-full border border-slate-200 dark:border-white/15 bg-slate-100 dark:bg-white/[0.06] text-xs font-mono text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500 cursor-pointer"
+                    >
+                      {agentState.ollama.models.map((m) => (
+                        <option key={m} value={m} className="bg-slate-900 text-white">
+                          {m}{m.includes("0.5b") ? " (Ultra-Fast)" : m.includes("1.5b") ? " (Balanced)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {agentState?.isBusy && !isChatting && (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-[11px] font-mono text-amber-400">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span className="truncate max-w-[260px]">
+                        BG active: {agentState.currentTask || "Analyzing"} (auto-pauses on send)
+                      </span>
+                    </span>
+                  )}
+                </div>
+                <label className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeContext}
+                    onChange={(e) => setIncludeContext(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-blue-600"
+                  />
+                  <span>Smart RAG inventory context</span>
+                </label>
               </div>
-              <label className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={includeContext}
-                  onChange={(e) => setIncludeContext(e.target.checked)}
-                  className="w-3.5 h-3.5 accent-blue-600"
-                />
-                <span>Include live inventory context</span>
-              </label>
-            </div>
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              <div
+                ref={chatContainerRef}
+                onScroll={() => {
+                  const el = chatContainerRef.current;
+                  if (!el) return;
+                  const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+                  shouldAutoScrollRef.current = distanceFromBottom < 80;
+                }}
+                className="flex-1 overflow-y-auto p-5 space-y-4 min-h-0"
+              >
               {chatMessages.length === 0 ? (
                 <div className="py-12 text-center space-y-4">
                   <Sparkles className="w-9 h-9 text-blue-500/40 mx-auto" />
@@ -916,7 +966,6 @@ export function Tools() {
                   </div>
                 </div>
               )}
-              <div ref={chatEndRef} />
             </div>
 
             <form
@@ -924,7 +973,7 @@ export function Tools() {
                 e.preventDefault();
                 handleSendChat();
               }}
-              className="p-3 border-t border-slate-200/80 dark:border-white/10 flex items-center gap-2"
+              className="p-3 border-t border-slate-200/80 dark:border-white/10 flex items-center gap-2 shrink-0"
             >
               <input
                 type="text"
@@ -943,6 +992,7 @@ export function Tools() {
                 <span>Send</span>
               </GradientPillButton>
             </form>
+            </div>
           </CardSpotlight>
         </div>
       )}

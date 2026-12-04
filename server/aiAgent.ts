@@ -68,6 +68,7 @@ class LocalAiAgent {
   private activeBgAbort: AbortController | null = null;
   private chatActive = false;
   private preemptedByChat = false;
+  private ragCache: { fetchedAt: number; comps: any[]; types: any[] } | null = null;
 
   constructor() {
     this.state = this.loadState();
@@ -752,33 +753,140 @@ Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason
     return proposal;
   }
 
+  private async getCachedInventoryForRag(): Promise<{ comps: any[]; types: any[] }> {
+    const now = Date.now();
+    if (this.ragCache && now - this.ragCache.fetchedAt < 30000) {
+      return { comps: this.ragCache.comps, types: this.ragCache.types };
+    }
+    const [compsResp, typesResp] = await Promise.all([
+      this.directusFetch("/items/components?fields=id,name,quantity_available,value,unit,type.name,type.subcategory,location.name&limit=-1"),
+      this.directusFetch("/items/components_types?fields=id,name,subcategory&limit=-1"),
+    ]);
+    const comps: any[] = compsResp?.data || [];
+    const types: any[] = typesResp?.data || [];
+    this.ragCache = { fetchedAt: now, comps, types };
+    return { comps, types };
+  }
+
+  private async buildSmartRagContext(userQuery: string): Promise<string> {
+    try {
+      const { comps, types } = await this.getCachedInventoryForRag();
+      const q = userQuery.toLowerCase();
+      const lines: string[] = [
+        `Inventory: ${comps.length} SKUs, ${types.length} categories.`,
+      ];
+
+      const asksStock =
+        /(stock|faible|low|manque|reste|rupture|combien|inventaire|quantit|qty)/i.test(q);
+      const asksCategories = /(cat[eé]gor|type|liste|r[eé]sume|famille)/i.test(q);
+
+      if (asksStock) {
+        const low = comps
+          .filter((c) => (c.quantity_available ?? 0) <= 5)
+          .slice(0, 10);
+        lines.push(
+          `Low stock (<=5): ${
+            low
+              .map((c) => `${c.name}[${c.quantity_available}]`)
+              .join(", ") || "None"
+          }`
+        );
+      }
+
+      if (asksCategories) {
+        lines.push(
+          `Categories: ${types
+            .slice(0, 25)
+            .map((t) => t.name + (t.subcategory ? `/${t.subcategory}` : ""))
+            .join(", ")}`
+        );
+      }
+
+      // Extract meaningful keywords (>=2 chars, excluding common FR/EN stop words)
+      const stopWords = new Set([
+        "le", "la", "les", "un", "une", "des", "de", "du", "pour", "avec", "dans",
+        "sur", "est", "sont", "quel", "quels", "quelle", "quelles", "que", "qui",
+        "the", "and", "for", "with", "what", "which", "how", "are", "mon", "mes",
+        "ton", "tes", "stock", "ai", "j'ai", "moi", "pas", "plus", "une",
+      ]);
+      const terms = q
+        .split(/[^a-z0-9µμωΩ.%+-]+/i)
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 2 && !stopWords.has(t));
+
+      if (terms.length > 0) {
+        const scored = comps
+          .map((c) => {
+            const hay = `${c.name || ""} ${c.value || ""}${c.unit || ""} ${
+              c.type?.name || ""
+            } ${c.type?.subcategory || ""}`.toLowerCase();
+            let score = 0;
+            for (const term of terms) {
+              if (hay.includes(term)) score += 1;
+            }
+            return { c, score };
+          })
+          .filter((x) => x.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 10)
+          .map((x) => x.c);
+
+        if (scored.length > 0) {
+          lines.push(
+            `Matching parts: ${scored
+              .map(
+                (c) =>
+                  `${c.name}${c.value ? ` (${c.value}${c.unit || ""})` : ""} [qty:${
+                    c.quantity_available
+                  }${c.location?.name ? ` @${c.location.name}` : ""}]`
+              )
+              .join("; ")}`
+          );
+        }
+      }
+
+      return "\n\n" + lines.join("\n");
+    } catch {
+      return "";
+    }
+  }
+
+  async warmupModel(requestedModel?: string) {
+    if (this.isBusy || this.chatActive) return { ok: true, skipped: true };
+    const ollama = await getOllamaStatus();
+    if (!ollama.available) return { ok: false };
+    const model = requestedModel || ollama.model || DEFAULT_OLLAMA_MODEL;
+    try {
+      await fetch(`${DEFAULT_OLLAMA_URL}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          keep_alive: "30m",
+          messages: [],
+        }),
+      });
+      return { ok: true, model };
+    } catch {
+      return { ok: false };
+    }
+  }
+
   async chatWithQwen(
     messages: { role: "user" | "assistant"; content: string }[],
-    includeInventoryContext: boolean
+    includeInventoryContext: boolean,
+    requestedModel?: string
   ) {
     const ollama = await getOllamaStatus();
     if (!ollama.available) throw new Error("Local Ollama is offline");
-    const model = ollama.model || DEFAULT_OLLAMA_MODEL;
+    const model = requestedModel || ollama.model || DEFAULT_OLLAMA_MODEL;
 
     let systemPrompt =
-      "You are Qwen, a helpful electronics hardware & inventory assistant running locally on an ElectroStock Raspberry Pi 4. Answer concisely in the user's language (French or English).";
+      "You are Qwen, an electronics hardware & inventory assistant on Raspberry Pi 4. Reply concisely in the user's language.";
 
     if (includeInventoryContext) {
-      try {
-        const [compsResp, typesResp] = await Promise.all([
-          this.directusFetch("/items/components?fields=id,name,quantity_available,value,unit&limit=40&sort=-id"),
-          this.directusFetch("/items/components_types?fields=id,name,subcategory&limit=30"),
-        ]);
-        const comps: any[] = compsResp?.data || [];
-        const types: any[] = typesResp?.data || [];
-        const low = comps.filter((c) => (c.quantity_available || 0) <= 5).slice(0, 8);
-        systemPrompt += `\n\nLive Inventory Snapshot (recent 40 items shown):
-Categories: ${types.map((t) => t.name + (t.subcategory ? `/${t.subcategory}` : "")).join(", ")}
-Recent Parts: ${comps.slice(0, 20).map((c) => `${c.name}${c.value ? ` (${c.value}${c.unit || ""})` : ""} [qty:${c.quantity_available}]`).join("; ")}
-Low Stock: ${low.map((c) => `${c.name} (${c.quantity_available})`).join(", ") || "None"}`;
-      } catch {
-        // Ignore context fetch errors
-      }
+      const lastUserMsg = [...messages].reverse().find((m) => m.role === "user")?.content || "";
+      systemPrompt += await this.buildSmartRagContext(lastUserMsg);
     }
 
     const started = Date.now();
@@ -788,8 +896,14 @@ Low Stock: ${low.map((c) => `${c.name} (${c.quantity_available})`).join(", ") ||
       body: JSON.stringify({
         model,
         stream: false,
-        keep_alive: "10m",
-        options: { temperature: 0.4, num_predict: 450 },
+        keep_alive: "30m",
+        options: {
+          temperature: 0.35,
+          num_ctx: 1536,
+          num_thread: 4,
+          num_batch: 256,
+          num_predict: 350,
+        },
         messages: [{ role: "system", content: systemPrompt }, ...messages],
       }),
     });
@@ -820,7 +934,8 @@ Low Stock: ${low.map((c) => `${c.name} (${c.quantity_available})`).join(", ") ||
     messages: { role: "user" | "assistant"; content: string }[],
     includeInventoryContext: boolean,
     onChunk: (token: string) => void,
-    onStatus?: (status: { type: string; interruptedTask?: string | null }) => void
+    onStatus?: (status: { type: string; interruptedTask?: string | null }) => void,
+    requestedModel?: string
   ) {
     this.chatActive = true;
     try {
@@ -839,27 +954,14 @@ Low Stock: ${low.map((c) => `${c.name} (${c.quantity_available})`).join(", ") ||
 
       const ollama = await getOllamaStatus();
       if (!ollama.available) throw new Error("Local Ollama is offline");
-      const model = ollama.model || DEFAULT_OLLAMA_MODEL;
+      const model = requestedModel || ollama.model || DEFAULT_OLLAMA_MODEL;
 
       let systemPrompt =
-        "You are Qwen, a helpful electronics hardware & inventory assistant running locally on an ElectroStock Raspberry Pi 4. Answer concisely in the user's language (French or English).";
+        "You are Qwen, an electronics hardware & inventory assistant on Raspberry Pi 4. Reply concisely in the user's language.";
 
       if (includeInventoryContext) {
-        try {
-          const [compsResp, typesResp] = await Promise.all([
-            this.directusFetch("/items/components?fields=id,name,quantity_available,value,unit&limit=40&sort=-id"),
-            this.directusFetch("/items/components_types?fields=id,name,subcategory&limit=30"),
-          ]);
-          const comps: any[] = compsResp?.data || [];
-          const types: any[] = typesResp?.data || [];
-          const low = comps.filter((c) => (c.quantity_available || 0) <= 5).slice(0, 8);
-          systemPrompt += `\n\nLive Inventory Snapshot (recent 40 items shown):
-Categories: ${types.map((t) => t.name + (t.subcategory ? `/${t.subcategory}` : "")).join(", ")}
-Recent Parts: ${comps.slice(0, 20).map((c) => `${c.name}${c.value ? ` (${c.value}${c.unit || ""})` : ""} [qty:${c.quantity_available}]`).join("; ")}
-Low Stock: ${low.map((c) => `${c.name} (${c.quantity_available})`).join(", ") || "None"}`;
-        } catch {
-          // Ignore context fetch errors
-        }
+        const lastUserMsg = [...messages].reverse().find((m) => m.role === "user")?.content || "";
+        systemPrompt += await this.buildSmartRagContext(lastUserMsg);
       }
 
       const started = Date.now();
@@ -869,8 +971,14 @@ Low Stock: ${low.map((c) => `${c.name} (${c.quantity_available})`).join(", ") ||
         body: JSON.stringify({
           model,
           stream: true,
-          keep_alive: "10m",
-          options: { temperature: 0.4, num_predict: 450 },
+          keep_alive: "30m",
+          options: {
+            temperature: 0.35,
+            num_ctx: 1536,
+            num_thread: 4,
+            num_batch: 256,
+            num_predict: 350,
+          },
           messages: [{ role: "system", content: systemPrompt }, ...messages],
         }),
       });
