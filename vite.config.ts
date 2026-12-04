@@ -13,7 +13,7 @@ export default defineConfig(({mode}) => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.png', 'icon-192.png', 'icon-512.png'],
+        includeAssets: ['favicon-v2.ico', 'pwa-192-v2.png', 'pwa-512-v2.png'],
         workbox: {
           maximumFileSizeToCacheInBytes: 5000000, // 5MB
           navigateFallbackDenylist: [/^\/directus/, /^\/api/],
@@ -27,16 +27,22 @@ export default defineConfig(({mode}) => {
           display: 'standalone',
           icons: [
             {
-              src: 'icon-192.png',
+              src: 'pwa-192-v2.png',
               sizes: '192x192',
               type: 'image/png',
-              purpose: 'any maskable'
+              purpose: 'any'
             },
             {
-              src: 'icon-512.png',
+              src: 'pwa-512-v2.png',
               sizes: '512x512',
               type: 'image/png',
-              purpose: 'any maskable'
+              purpose: 'any'
+            },
+            {
+              src: 'pwa-512-v2.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'maskable'
             }
           ]
         }

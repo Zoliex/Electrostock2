@@ -65,12 +65,34 @@ interface AgentDebugLog {
   error?: string;
 }
 
+interface CategoryOverviewItem {
+  id: number;
+  name: string;
+  subcategory: string;
+  eligible: boolean;
+  classified: boolean;
+  componentCount: number;
+}
+
+interface LiveDebugStream {
+  task: string;
+  model: string;
+  startedAt: number;
+  prompt: string;
+  partialResponse: string;
+}
+
 interface AgentStateResponse {
   ollama: { available: boolean; model: string; models?: string[]; error?: string };
   autoLoopEnabled: boolean;
   isBusy: boolean;
   currentTask: string | null;
+  liveDebugStream?: LiveDebugStream | null;
   lastWeeklyAuditAt: string | null;
+  lastValueCategoryAuditAt?: string | null;
+  lastValueCategoryReason?: string | null;
+  eligibleValueCategoryCount?: number;
+  categoriesOverview?: CategoryOverviewItem[];
   stats: { pending: number; approved: number; dismissed: number; total: number };
   proposals: AgentProposal[];
   debugLogs: AgentDebugLog[];
@@ -85,6 +107,7 @@ export function Tools() {
   const [proposalFilter, setProposalFilter] = useState<"pending" | "approved" | "all">("pending");
   const [showDebugLogs, setShowDebugLogs] = useState(false);
   const [isRunningAudit, setIsRunningAudit] = useState(false);
+  const [isReclassifying, setIsReclassifying] = useState(false);
   const [edits, setEdits] = useState<Record<string, { value: string; unit: string }>>({});
   const [resolvingId, setResolvingId] = useState<string | null>(null);
 
@@ -124,9 +147,10 @@ export function Tools() {
   useEffect(() => {
     if (activeTab !== "agent" && activeTab !== "chat") return;
     fetchAgentState();
-    const timer = setInterval(fetchAgentState, 4000);
+    const intervalMs = activeTab === "agent" && showDebugLogs ? 1500 : 4000;
+    const timer = setInterval(fetchAgentState, intervalMs);
     return () => clearInterval(timer);
-  }, [activeTab]);
+  }, [activeTab, showDebugLogs]);
 
   // Default chat model & pre-warm in RAM when opening Chat tab
   useEffect(() => {
@@ -197,6 +221,21 @@ export function Tools() {
       toast.error(err.message || "Category audit failed");
     } finally {
       setIsRunningAudit(false);
+    }
+  };
+
+  const handleReclassifyCategories = async () => {
+    setIsReclassifying(true);
+    try {
+      const res = await fetch("/api/agent/reclassify-categories", { method: "POST" });
+      if (!res.ok) throw new Error("Reclassification failed");
+      const data = await res.json();
+      setAgentState(data);
+      toast.success("Qwen Stage-1 category filter updated");
+    } catch (err: any) {
+      toast.error(err.message || "Category classification failed");
+    } finally {
+      setIsReclassifying(false);
     }
   };
 
@@ -524,49 +563,163 @@ export function Tools() {
             </div>
           </CardSpotlight>
 
-          {/* Qwen Debug Inspector */}
+          {/* Qwen Live Debug Inspector */}
           {showDebugLogs && (
-            <CardSpotlight className="p-5 space-y-3 border-blue-500/30">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <Terminal className="w-4 h-4 text-blue-400" />
-                  <span>Qwen Live Prompt & Response Inspector</span>
-                </h3>
-                <span className="text-[11px] font-mono text-slate-400">
-                  Last {agentState?.debugLogs.length || 0} calls
-                </span>
-              </div>
+            <CardSpotlight className="p-5 sm:p-6 border-blue-500/30">
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <Terminal className="w-4 h-4 text-blue-400" />
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Qwen Live Inspector & Category Matrix
+                    </h3>
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-mono text-emerald-400">
+                      <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      LIVE 1.5s
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-mono text-slate-400">
+                    {agentState?.debugLogs.length || 0} traces recorded
+                  </span>
+                </div>
 
-              <div className="max-h-80 overflow-y-auto space-y-2.5 pr-1">
-                {(!agentState?.debugLogs || agentState.debugLogs.length === 0) ? (
-                  <p className="text-xs text-slate-500 py-4 text-center">
-                    No Ollama inference traces recorded yet.
-                  </p>
-                ) : (
-                  agentState.debugLogs.map((log) => (
-                    <div
-                      key={log.id}
-                      className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50 dark:bg-[#060913] p-3 text-xs space-y-1.5 font-mono"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-bold text-blue-500 dark:text-blue-300">
-                          {log.task}
+                {/* Live Active Stream Box */}
+                {(agentState?.liveDebugStream || agentState?.isBusy) && (
+                  <div className="rounded-xl border border-blue-500/35 bg-blue-500/[0.07] p-3.5 space-y-2 font-mono text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-2 font-bold text-blue-300">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" />
+                        {agentState?.liveDebugStream?.task || agentState?.currentTask}
+                      </span>
+                      {agentState?.liveDebugStream && (
+                        <span className="text-[10px] text-blue-300/80">
+                          {agentState.liveDebugStream.model} •{" "}
+                          {Math.max(
+                            0,
+                            Math.round((Date.now() - agentState.liveDebugStream.startedAt) / 1000)
+                          )}
+                          s elapsed
                         </span>
-                        <span className="text-[10px] text-slate-400">
-                          {log.model} • {log.durationMs}ms •{" "}
-                          {new Date(log.timestamp).toLocaleTimeString()}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-pre-wrap break-words">
-                        <strong className="text-slate-700 dark:text-slate-300">Prompt:</strong>{" "}
-                        {log.prompt}
-                      </div>
-                      <div className="text-[11px] text-emerald-600 dark:text-emerald-300 whitespace-pre-wrap break-words">
-                        <strong>Response:</strong> {log.error ? `ERROR: ${log.error}` : log.rawResponse}
-                      </div>
+                      )}
                     </div>
-                  ))
+                    {agentState?.liveDebugStream?.prompt && (
+                      <div className="text-[11px] text-slate-300 whitespace-pre-wrap break-words max-h-28 overflow-y-auto bg-black/25 rounded-lg p-2">
+                        <strong className="text-slate-400">Prompt:</strong>{" "}
+                        {agentState.liveDebugStream.prompt}
+                      </div>
+                    )}
+                    {agentState?.liveDebugStream?.partialResponse && (
+                      <div className="text-[11px] text-emerald-300 whitespace-pre-wrap break-words bg-black/30 rounded-lg p-2 border border-emerald-500/20">
+                        <strong className="text-emerald-400">Live Output:</strong>{" "}
+                        {agentState.liveDebugStream.partialResponse}
+                      </div>
+                    )}
+                  </div>
                 )}
+
+                {/* Directus Categories Live Matrix */}
+                <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.02] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                        Directus Categories • Qwen Stage-1 Value Filter
+                      </h4>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        {agentState?.categoriesOverview
+                          ? `${agentState.categoriesOverview.filter((c) => c.eligible).length} selected for value scan / ${agentState.categoriesOverview.length} total`
+                          : "Loading categories..."}
+                        {agentState?.lastValueCategoryReason
+                          ? ` — Qwen: "${agentState.lastValueCategoryReason}"`
+                          : ""}
+                      </p>
+                    </div>
+                    <GradientPillButton
+                      variant="secondary"
+                      size="xs"
+                      disabled={isReclassifying || !agentState?.ollama.available}
+                      onClick={handleReclassifyCategories}
+                    >
+                      {isReclassifying ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3 h-3" />
+                      )}
+                      <span>Re-scan Categories</span>
+                    </GradientPillButton>
+                  </div>
+
+                  {agentState?.categoriesOverview && agentState.categoriesOverview.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-56 overflow-y-auto pr-1">
+                      {agentState.categoriesOverview.map((cat) => (
+                        <div
+                          key={cat.id}
+                          className={cn(
+                            "rounded-lg border px-2.5 py-2 text-[11px] flex items-center justify-between gap-2",
+                            cat.eligible
+                              ? "border-emerald-500/30 bg-emerald-500/[0.08] text-emerald-100"
+                              : "border-slate-200/70 dark:border-white/8 bg-white/50 dark:bg-white/[0.02] text-slate-400"
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold truncate text-slate-900 dark:text-white">
+                              {cat.name}
+                              {cat.subcategory ? ` › ${cat.subcategory}` : ""}
+                            </div>
+                            <div className="font-mono text-[10px] text-slate-400">
+                              ID #{cat.id} • {cat.componentCount} parts
+                            </div>
+                          </div>
+                          <span
+                            className={cn(
+                              "shrink-0 px-2 py-0.5 rounded-full font-mono text-[10px] font-bold",
+                              cat.eligible
+                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                                : cat.classified
+                                ? "bg-slate-500/15 text-slate-400"
+                                : "bg-amber-500/15 text-amber-300"
+                            )}
+                          >
+                            {cat.eligible ? "Value ✓" : cat.classified ? "Excluded" : "Pending"}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Past Inference Logs */}
+                <div className="max-h-72 overflow-y-auto space-y-2.5 pr-1">
+                  {(!agentState?.debugLogs || agentState.debugLogs.length === 0) ? (
+                    <p className="text-xs text-slate-500 py-4 text-center">
+                      No Ollama inference traces recorded yet.
+                    </p>
+                  ) : (
+                    agentState.debugLogs.map((log) => (
+                      <div
+                        key={log.id}
+                        className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50 dark:bg-[#060913] p-3 text-xs space-y-1.5 font-mono"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-blue-500 dark:text-blue-300">
+                            {log.task}
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            {log.model} • {log.durationMs}ms •{" "}
+                            {new Date(log.timestamp).toLocaleTimeString()}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-pre-wrap break-words">
+                          <strong className="text-slate-700 dark:text-slate-300">Prompt:</strong>{" "}
+                          {log.prompt}
+                        </div>
+                        <div className="text-[11px] text-emerald-600 dark:text-emerald-300 whitespace-pre-wrap break-words">
+                          <strong>Response:</strong>{" "}
+                          {log.error ? `ERROR: ${log.error}` : log.rawResponse}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
             </CardSpotlight>
           )}

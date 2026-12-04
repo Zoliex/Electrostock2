@@ -582,6 +582,15 @@ async function startServer() {
     }
   });
 
+  app.post("/api/agent/reclassify-categories", async (_req, res) => {
+    try {
+      await aiAgent.forceReclassifyCategories();
+      res.json(await aiAgent.getPublicState());
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.post("/api/agent/proposals/:id/approve", async (req, res) => {
     try {
       const { value, unit } = req.body || {};

@@ -53,10 +53,19 @@ interface PersistedAgentState {
   autoLoopEnabled: boolean;
   lastWeeklyAuditAt: string | null;
   lastValueCategoryAuditAt: string | null;
+  lastValueCategoryReason: string | null;
   eligibleValueCategoryIds: number[];
   classifiedCategoryIds: number[];
   proposals: AgentProposal[];
   debugLogs: AgentDebugLog[];
+}
+
+export interface LiveDebugStream {
+  task: string;
+  model: string;
+  startedAt: number;
+  prompt: string;
+  partialResponse: string;
 }
 
 class LocalAiAgent {
@@ -69,6 +78,7 @@ class LocalAiAgent {
   private chatActive = false;
   private preemptedByChat = false;
   private ragCache: { fetchedAt: number; comps: any[]; types: any[] } | null = null;
+  private liveDebugStream: LiveDebugStream | null = null;
 
   constructor() {
     this.state = this.loadState();
@@ -100,6 +110,7 @@ class LocalAiAgent {
           autoLoopEnabled: raw.autoLoopEnabled !== false,
           lastWeeklyAuditAt: raw.lastWeeklyAuditAt || null,
           lastValueCategoryAuditAt: raw.lastValueCategoryAuditAt || null,
+          lastValueCategoryReason: raw.lastValueCategoryReason || null,
           eligibleValueCategoryIds: Array.isArray(raw.eligibleValueCategoryIds)
             ? raw.eligibleValueCategoryIds.map(Number)
             : [],
@@ -117,6 +128,7 @@ class LocalAiAgent {
       autoLoopEnabled: true,
       lastWeeklyAuditAt: null,
       lastValueCategoryAuditAt: null,
+      lastValueCategoryReason: null,
       eligibleValueCategoryIds: [],
       classifiedCategoryIds: [],
       proposals: [],
@@ -175,13 +187,49 @@ class LocalAiAgent {
     const approvedCount = this.state.proposals.filter((p) => p.status === "approved").length;
     const dismissedCount = this.state.proposals.filter((p) => p.status === "dismissed").length;
 
+    let categoriesOverview: {
+      id: number;
+      name: string;
+      subcategory: string;
+      eligible: boolean;
+      classified: boolean;
+      componentCount: number;
+    }[] = [];
+
+    try {
+      const { comps, types } = await this.getCachedInventoryForRag();
+      const eligibleSet = new Set(this.state.eligibleValueCategoryIds);
+      const classifiedSet = new Set(this.state.classifiedCategoryIds);
+      const counts = new Map<number, number>();
+      for (const c of comps) {
+        const tid = typeof c.type === "object" && c.type ? c.type.id : c.type;
+        if (tid) counts.set(Number(tid), (counts.get(Number(tid)) || 0) + 1);
+      }
+      categoriesOverview = types
+        .map((t) => ({
+          id: Number(t.id),
+          name: String(t.name || ""),
+          subcategory: String(t.subcategory || ""),
+          eligible: eligibleSet.has(Number(t.id)),
+          classified: classifiedSet.has(Number(t.id)),
+          componentCount: counts.get(Number(t.id)) || 0,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name) || a.subcategory.localeCompare(b.subcategory));
+    } catch {
+      // Ignore if Directus temporarily unreachable
+    }
+
     return {
       ollama,
       autoLoopEnabled: this.state.autoLoopEnabled,
       isBusy: this.isBusy,
       currentTask: this.currentTask,
+      liveDebugStream: this.liveDebugStream,
       lastWeeklyAuditAt: this.state.lastWeeklyAuditAt,
+      lastValueCategoryAuditAt: this.state.lastValueCategoryAuditAt,
+      lastValueCategoryReason: this.state.lastValueCategoryReason,
       eligibleValueCategoryCount: this.state.eligibleValueCategoryIds.length,
+      categoriesOverview,
       stats: {
         pending: pendingCount,
         approved: approvedCount,
@@ -263,49 +311,96 @@ Return ONLY valid JSON:
 {"eligibleIds": number[], "reason": string (<=20 words)}`;
 
     const started = Date.now();
-    const res = await fetch(`${DEFAULT_OLLAMA_URL}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal,
-      body: JSON.stringify({
-        model,
-        stream: false,
-        format: "json",
-        keep_alive: "10m",
-        options: { temperature: 0.1, num_predict: 220 },
-        messages: [{ role: "user", content: prompt }],
-      }),
-    });
-
-    if (!res.ok) {
-      throw new Error(`Ollama Stage 1 error ${res.status}`);
-    }
-
-    const data = await res.json();
-    const raw = String(data?.message?.content || "{}");
-    const parsed = JSON.parse(raw);
-
-    const validIdSet = new Set(allIds);
-    const eligibleIds: number[] = Array.isArray(parsed.eligibleIds)
-      ? parsed.eligibleIds.map(Number).filter((id: number) => validIdSet.has(id))
-      : [];
-
-    this.pushDebugLog({
-      id: `dbg-${Date.now()}`,
-      timestamp: new Date().toISOString(),
+    this.liveDebugStream = {
       task: "Stage 1: Classify categories for value extraction",
       model,
-      durationMs: Date.now() - started,
-      prompt: `${types.length} categories sent to Qwen`,
-      rawResponse: raw,
-    });
+      startedAt: started,
+      prompt: `${types.length} Directus categories:\n${categoryList}`,
+      partialResponse: "",
+    };
 
-    this.state.eligibleValueCategoryIds = eligibleIds;
-    this.state.classifiedCategoryIds = allIds;
-    this.state.lastValueCategoryAuditAt = new Date().toISOString();
+    try {
+      const res = await fetch(`${DEFAULT_OLLAMA_URL}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify({
+          model,
+          stream: true,
+          format: "json",
+          keep_alive: "30m",
+          options: { temperature: 0.1, num_ctx: 2048, num_thread: 4, num_predict: 260 },
+          messages: [{ role: "user", content: prompt }],
+        }),
+      });
+
+      if (!res.ok || !res.body) {
+        throw new Error(`Ollama Stage 1 error ${res.status}`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let raw = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() || "";
+        for (const line of lines) {
+          const tr = line.trim();
+          if (!tr) continue;
+          try {
+            const p = JSON.parse(tr);
+            if (p?.message?.content) {
+              raw += p.message.content;
+              if (this.liveDebugStream) {
+                this.liveDebugStream.partialResponse = raw;
+              }
+            }
+          } catch {
+            // ignore partial line
+          }
+        }
+      }
+
+      const parsed = JSON.parse(raw || "{}");
+      const validIdSet = new Set(allIds);
+      const eligibleIds: number[] = Array.isArray(parsed.eligibleIds)
+        ? parsed.eligibleIds.map(Number).filter((id: number) => validIdSet.has(id))
+        : [];
+
+      this.pushDebugLog({
+        id: `dbg-${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        task: "Stage 1: Classify categories for value extraction",
+        model,
+        durationMs: Date.now() - started,
+        prompt: `${types.length} categories sent to Qwen`,
+        rawResponse: raw,
+      });
+
+      this.state.eligibleValueCategoryIds = eligibleIds;
+      this.state.classifiedCategoryIds = allIds;
+      this.state.lastValueCategoryAuditAt = new Date().toISOString();
+      this.state.lastValueCategoryReason = parsed.reason ? String(parsed.reason) : null;
+      this.saveState();
+
+      return eligibleIds;
+    } finally {
+      this.liveDebugStream = null;
+    }
+  }
+
+  async forceReclassifyCategories() {
+    this.state.lastValueCategoryAuditAt = null;
+    this.state.classifiedCategoryIds = [];
+    this.ragCache = null;
     this.saveState();
-
-    return eligibleIds;
+    const ollama = await getOllamaStatus();
+    if (!ollama.available) throw new Error("Ollama unavailable");
+    await this.analyzeNextUnvaluedComponent(ollama.model || DEFAULT_OLLAMA_MODEL);
   }
 
   async analyzeNextUnvaluedComponent(model: string) {
@@ -378,6 +473,13 @@ Return ONLY valid JSON:
       this.currentTask = `Analyzing #${candidate.id} (${candidate.name}) with ${model}`;
       const started = Date.now();
       const promptSummary = `Title: ${candidate.name}\nCategory: ${candidate.type?.name || ""}\nPackage: ${candidate.package?.name || ""}\nDescription: ${String(candidate.description || "").slice(0, 300)}`;
+      this.liveDebugStream = {
+        task: `Stage 2: Extracting value for #${candidate.id} (${candidate.name})`,
+        model,
+        startedAt: started,
+        prompt: promptSummary,
+        partialResponse: "Waiting for Qwen JSON response...",
+      };
 
       try {
         const result = await extractComponentValueWithOllama(
@@ -390,6 +492,7 @@ Return ONLY valid JSON:
           model,
           bgController.signal
         );
+        this.liveDebugStream = null;
 
         const cleanSplit = splitValueAndUnit(result.value, result.unit);
         result.value = cleanSplit.value;
@@ -458,6 +561,7 @@ Return ONLY valid JSON:
       }
       console.warn("[AI Agent] analyzeNextUnvaluedComponent error:", err?.message || err);
     } finally {
+      this.liveDebugStream = null;
       if (this.activeBgAbort === bgController) this.activeBgAbort = null;
       this.isBusy = false;
       this.currentTask = null;
@@ -689,6 +793,7 @@ Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason
       }
       console.warn("[AI Agent] analyzeNextUnvaluedComponent error:", err?.message || err);
     } finally {
+      this.liveDebugStream = null;
       if (this.activeBgAbort === bgController) this.activeBgAbort = null;
       this.isBusy = false;
       this.currentTask = null;
