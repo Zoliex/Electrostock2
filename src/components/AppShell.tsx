@@ -12,8 +12,6 @@ import {
   Settings,
   Camera,
   Menu,
-  Sun,
-  Moon,
   Plus,
 } from "lucide-react";
 import {
@@ -114,40 +112,6 @@ function SidebarBrand() {
   );
 }
 
-function ColorModeButton({
-  isDark,
-  onToggle,
-}: {
-  isDark: boolean;
-  onToggle: () => void;
-}) {
-  const { open } = useSidebar();
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
-      className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-white/[0.05] transition-colors cursor-pointer w-full"
-    >
-      {isDark ? (
-        <Sun className="w-5 h-5 shrink-0 text-amber-400" />
-      ) : (
-        <Moon className="w-5 h-5 shrink-0 text-indigo-500" />
-      )}
-      <motion.span
-        animate={{
-          display: open ? "inline-block" : "none",
-          opacity: open ? 1 : 0,
-        }}
-        transition={{ duration: 0.15 }}
-        className="truncate"
-      >
-        {isDark ? "Light Mode" : "Dark Mode"}
-      </motion.span>
-    </button>
-  );
-}
-
 export function AppShell({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -156,32 +120,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
-  const [isDark, setIsDark] = useState(() =>
-    typeof document !== "undefined" ? document.documentElement.classList.contains("dark") : true
-  );
-
-  const toggleColorMode = () => {
-    const nextDark = !isDark;
-    setIsDark(nextDark);
-    if (nextDark) {
-      document.documentElement.classList.add("dark");
-      localStorage.setItem("electrostock-color-mode", "dark");
-    } else {
-      document.documentElement.classList.remove("dark");
-      localStorage.setItem("electrostock-color-mode", "light");
-    }
-  };
-
-  useEffect(() => {
-    const observer = new MutationObserver(() => {
-      setIsDark(document.documentElement.classList.contains("dark"));
-    });
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class"],
-    });
-    return () => observer.disconnect();
-  }, []);
 
   const handleGlobalSearchChange = (value: string) => {
     if (location.pathname !== "/inventory" && value) {
@@ -267,7 +205,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
 
             <div className="flex flex-col gap-1 pt-4 border-t border-slate-200/70 dark:border-white/10">
-              <ColorModeButton isDark={isDark} onToggle={toggleColorMode} />
               <SidebarLink link={SETTINGS_LINK} />
             </div>
           </DesktopSidebar>
@@ -294,18 +231,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
 
             <div className="flex flex-col gap-1.5 pt-4 border-t border-slate-200 dark:border-white/10">
-              <button
-                type="button"
-                onClick={toggleColorMode}
-                className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer"
-              >
-                {isDark ? (
-                  <Sun className="w-5 h-5 text-amber-400" />
-                ) : (
-                  <Moon className="w-5 h-5 text-indigo-500" />
-                )}
-                <span>{isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}</span>
-              </button>
               <SidebarLink link={SETTINGS_LINK} />
             </div>
           </MobileSidebar>
@@ -360,15 +285,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
                 {/* Quick Actions */}
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={toggleColorMode}
-                    title={isDark ? "Light mode" : "Dark mode"}
-                    className="hidden sm:flex size-9 items-center justify-center rounded-full border border-slate-200/80 dark:border-white/10 bg-slate-100/70 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 hover:border-blue-500/40 hover:text-blue-400 transition-colors cursor-pointer"
-                  >
-                    {isDark ? <Sun className="w-4 h-4 text-slate-300" /> : <Moon className="w-4 h-4 text-blue-600" />}
-                  </button>
-
                   {!isWizardPage && (
                     <GradientPillLink to="/inventory/add" size="sm" className="hidden lg:inline-flex">
                       <Plus className="w-4 h-4" />

@@ -126,9 +126,19 @@ function AppContent() {
       <ScrollToTop />
       <Toaster
         position="top-right"
-        richColors
         offset="76px"
-        toastOptions={{ className: "font-sans" }}
+        toastOptions={{
+          classNames: {
+            toast:
+              "!rounded-2xl !border !border-slate-200/80 dark:!border-white/12 !bg-white/90 dark:!bg-[#0c1222]/95 !text-slate-900 dark:!text-slate-100 !backdrop-blur-2xl !shadow-[0_16px_40px_-10px_rgba(0,0,0,0.65)] !font-sans",
+            title: "!text-sm !font-semibold",
+            description: "!text-xs !text-slate-500 dark:!text-slate-400",
+            success: "!border-blue-500/35",
+            error: "!border-rose-500/40",
+            warning: "!border-amber-500/40",
+            info: "!border-blue-500/35",
+          },
+        }}
       />
       <AppShell>
         <AnimatePresence mode="wait" initial={false}>

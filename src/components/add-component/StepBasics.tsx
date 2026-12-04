@@ -36,7 +36,7 @@ import {
 import { CardSpotlight } from "../ui/card-spotlight";
 import { Input, Select } from "../ui/input";
 import { Label, LabelInputContainer } from "../ui/label";
-import { GradientPillButton, HoverBorderGradientButton } from "../ui/gradient-pill-button";
+import { GradientPillButton } from "../ui/gradient-pill-button";
 import { TechBadge } from "../ui/tech-badge";
 import { ELECTRONIC_UNIT_GROUPS } from "../../lib/units";
 import { cn } from "../../lib/utils";
@@ -238,55 +238,58 @@ export const StepBasics: React.FC<StepBasicsProps> = ({
 
         <div className="w-full sm:w-auto flex flex-wrap items-center gap-2">
           <GradientPillButton
-            variant="amber"
-            size="sm"
+            variant="ghost"
+            size="xs"
             onClick={onOpenOrderImport}
             title="Importer un fichier CSV de commande LCSC complète"
+            className="text-slate-500 dark:text-slate-400 border border-slate-200/70 dark:border-white/10"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
             <span>Import LCSC Order</span>
           </GradientPillButton>
 
           <GradientPillButton
-            variant="emerald"
-            size="sm"
+            variant="ghost"
+            size="xs"
             onClick={onOpenDatasheetSearch}
             title="Search by part number, MPN, or LCSC code (e.g. C2040, ATmega328P)"
+            className="text-slate-500 dark:text-slate-400 border border-slate-200/70 dark:border-white/10"
           >
             <Search className="w-3.5 h-3.5 shrink-0" />
             <span>Lookup Part & PDF</span>
           </GradientPillButton>
 
           {enableAiSuggestions && (
-            <HoverBorderGradientButton
+            <GradientPillButton
+              variant="secondary"
+              size="sm"
               onClick={onAiFill}
               disabled={isAiFilling || !formData.name.trim()}
-              title="Research & Classify with Gemini AI"
-              className="h-9 px-3.5 text-xs"
+              title="Research & Classify with AI"
             >
               {isAiFilling ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400 shrink-0" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400 shrink-0" />
               ) : (
-                <Sparkles className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                <Sparkles className="w-3.5 h-3.5 text-blue-400 shrink-0" />
               )}
               <span>Fill with AI</span>
-            </HoverBorderGradientButton>
+            </GradientPillButton>
           )}
         </div>
       </div>
 
       {/* Quick Procedural Component Generators & Batch Entry */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 p-2 rounded-2xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-[#080d1a]/80">
+      <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-full border border-slate-200/80 dark:border-white/10 bg-slate-100/70 dark:bg-[#080d1a]/85">
         {presetButtons.map((btn) => (
           <button
             key={btn.key}
             type="button"
             onClick={btn.onClick}
             className={cn(
-              "flex items-center justify-center gap-2 py-2.5 px-3 rounded-full border text-xs font-bold transition-all cursor-pointer",
+              "flex-1 min-w-[92px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-full text-xs font-semibold transition-all cursor-pointer",
               btn.active
-                ? "bg-gradient-to-r from-cyan-500 via-sky-500 to-indigo-600 text-white border-cyan-300/30 shadow-[0_6px_18px_-4px_rgba(14,165,233,0.55),inset_0_1px_0_0_rgba(255,255,255,0.4)]"
-                : "bg-white/80 dark:bg-white/[0.03] text-slate-600 dark:text-slate-400 border-slate-200/80 dark:border-white/8 hover:border-cyan-400/40 hover:text-slate-900 dark:hover:text-white"
+                ? "bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 text-white shadow-[0_4px_14px_-3px_rgba(37,99,235,0.5),inset_0_1px_0_0_rgba(255,255,255,0.25)]"
+                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/[0.04]"
             )}
           >
             {btn.icon}
@@ -294,17 +297,19 @@ export const StepBasics: React.FC<StepBasicsProps> = ({
           </button>
         ))}
 
+        <div className="hidden sm:block h-5 w-px bg-slate-300/70 dark:bg-white/10 mx-0.5" />
+
         <button
           type="button"
           onClick={() => updateProcedural({ isBatchMode: !isBatchMode })}
           className={cn(
-            "col-span-2 sm:col-span-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-full border text-xs font-bold transition-all cursor-pointer",
+            "flex-1 min-w-[104px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-full text-xs font-semibold transition-all cursor-pointer",
             isBatchMode
-              ? "bg-gradient-to-r from-amber-500 to-orange-600 text-white border-amber-300/40 shadow-[0_6px_18px_-4px_rgba(245,158,11,0.55),inset_0_1px_0_0_rgba(255,255,255,0.4)]"
-              : "bg-white/80 dark:bg-white/[0.03] text-slate-600 dark:text-slate-400 border-slate-200/80 dark:border-white/8 hover:border-amber-400/40 hover:text-slate-900 dark:hover:text-white"
+              ? "bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 text-white shadow-[0_4px_14px_-3px_rgba(37,99,235,0.5),inset_0_1px_0_0_rgba(255,255,255,0.25)]"
+              : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/[0.04]"
           )}
         >
-          <Layers className="w-4 h-4 shrink-0" />
+          <Layers className="w-3.5 h-3.5 shrink-0" />
           <span className="truncate">Batch Entry</span>
         </button>
       </div>

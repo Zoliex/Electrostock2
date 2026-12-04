@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { motion } from "motion/react";
 import {
   Settings,
   FileText,
@@ -1610,10 +1611,10 @@ export function AddComponent() {
             </BackgroundGradient>
           ) : (
             <>
-              {/* Aceternity Stepper Progress Bar */}
-              <CardSpotlight className="p-3 sm:p-4">
+              {/* Redesigned Sleek Stepper Progress Bar */}
+              <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/85 dark:bg-[#0c1222]/85 backdrop-blur-xl p-2 sm:p-2.5 shadow-[0_8px_30px_-12px_rgba(15,23,42,0.12)]">
                 <nav aria-label="Component Entry Progress">
-                  <div className="grid grid-cols-3 gap-2 sm:gap-3.5 relative">
+                  <div className="grid grid-cols-3 gap-1.5 sm:gap-2 relative">
                     {STEPS.map((step) => {
                       const Icon = step.icon;
                       const isActive = currentStep === step.id;
@@ -1624,43 +1625,48 @@ export function AddComponent() {
                           key={step.id}
                           type="button"
                           onClick={() => handleStepClick(step.id)}
-                          className={`group flex flex-col sm:flex-row items-center gap-2 sm:gap-3 p-2.5 sm:p-3 rounded-xl border text-center sm:text-left transition-all cursor-pointer ${
+                          className={`group relative flex flex-col sm:flex-row items-center gap-2 sm:gap-3 px-3 py-2.5 rounded-xl text-center sm:text-left transition-colors cursor-pointer overflow-hidden ${
                             isActive
-                              ? "border-cyan-400/50 bg-gradient-to-r from-cyan-500/15 via-sky-500/10 to-indigo-500/10 shadow-sm"
+                              ? "text-white"
                               : isCompleted
-                              ? "border-emerald-500/30 bg-emerald-500/8 hover:border-emerald-400/60"
-                              : "border-slate-200/80 dark:border-white/8 bg-slate-50/60 dark:bg-white/[0.02] hover:border-cyan-400/30"
+                              ? "text-blue-600 dark:text-blue-300 hover:bg-blue-500/5"
+                              : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/70 dark:hover:bg-white/[0.03]"
                           }`}
                         >
+                          {isActive && (
+                            <motion.div
+                              layoutId="wizard-active-step-bg"
+                              transition={{ type: "spring", stiffness: 380, damping: 30 }}
+                              className="absolute inset-0 rounded-xl bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 shadow-[0_6px_20px_-6px_rgba(37,99,235,0.55),inset_0_1px_0_0_rgba(255,255,255,0.25)]"
+                            />
+                          )}
                           <div
-                            className={`size-8 sm:size-9 rounded-full flex items-center justify-center font-mono font-bold text-xs shrink-0 transition-all ${
+                            className={`relative z-10 size-7 sm:size-8 rounded-full flex items-center justify-center font-mono font-bold text-xs shrink-0 transition-all ${
                               isActive
-                                ? "bg-gradient-to-br from-cyan-500 to-indigo-600 text-white shadow-[0_6px_16px_-3px_rgba(14,165,233,0.6)]"
+                                ? "bg-white/20 text-white"
                                 : isCompleted
-                                ? "bg-emerald-500 text-white"
-                                : "bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-300"
+                                ? "bg-blue-500/15 border border-blue-500/30 text-blue-500 dark:text-blue-300"
+                                : "bg-slate-200/80 dark:bg-white/8 text-slate-500 dark:text-slate-400"
                             }`}
                           >
                             {isCompleted ? (
-                              <Check className="w-4 h-4" />
+                              <Check className="w-3.5 h-3.5" />
                             ) : (
-                              <Icon className="w-4 h-4" />
+                              <Icon className="w-3.5 h-3.5" />
                             )}
                           </div>
-                          <div className="min-w-0 flex-1 w-full">
-                            <p
-                              className={`text-[11px] sm:text-sm font-bold truncate ${
-                                isActive
-                                  ? "text-slate-900 dark:text-white"
-                                  : "text-slate-600 dark:text-slate-300"
-                              }`}
-                            >
+                          <div className="relative z-10 min-w-0 flex-1 w-full">
+                            <p className="text-[11px] sm:text-xs font-bold truncate">
                               <span className="hidden sm:inline">
-                                {step.title}
+                                {step.id}. {step.title}
                               </span>
                               <span className="sm:hidden">{step.shortTitle}</span>
                             </p>
-                            <p className="hidden md:block text-[11px] text-slate-400 truncate">
+                            <p
+                              className={`hidden md:block text-[10px] truncate ${
+                                isActive ? "text-blue-100/80" : "text-slate-400"
+                              }`}
+                            >
                               {step.subtitle}
                             </p>
                           </div>
@@ -1668,18 +1674,8 @@ export function AddComponent() {
                       );
                     })}
                   </div>
-
-                  {/* Gradient Progress Line */}
-                  <div className="mt-3 w-full h-1 bg-slate-200/80 dark:bg-white/10 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-gradient-to-r from-cyan-400 via-sky-500 to-indigo-500 transition-all duration-300 rounded-full"
-                      style={{
-                        width: `${(currentStep / STEPS.length) * 100}%`,
-                      }}
-                    />
-                  </div>
                 </nav>
-              </CardSpotlight>
+              </div>
 
               {/* Step 1 */}
               {currentStep === 1 && (

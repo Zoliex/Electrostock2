@@ -12,7 +12,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { toast } from "sonner";
-import { directus, Box } from "../lib/directus";
+import { directus, Box, Component, getFileUrl } from "../lib/directus";
 import { readItems, createItem, updateItem, deleteItem } from "@directus/sdk";
 import { CardSpotlight } from "../components/ui/card-spotlight";
 import { GradientPillButton } from "../components/ui/gradient-pill-button";
@@ -24,6 +24,9 @@ import { Label, LabelInputContainer } from "../components/ui/label";
 
 export function Boxes() {
   const [boxes, setBoxes] = useState<Box[]>([]);
+  const [boxStats, setBoxStats] = useState<
+    Record<string, { count: number; images: string[] }>
+  >({});
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -40,13 +43,42 @@ export function Boxes() {
   const fetchBoxes = async () => {
     try {
       setIsLoading(true);
-      const data = await directus.request(
-        readItems("boxes", {
-          sort: ["name"],
-          limit: -1,
-        })
-      );
-      setBoxes(data as Box[]);
+      const [boxesData, componentsData] = await Promise.all([
+        directus.request(
+          readItems("boxes", {
+            sort: ["name"],
+            limit: -1,
+          })
+        ),
+        directus.request(
+          readItems("components", {
+            fields: ["id", "location", "main_image"],
+            limit: -1,
+            sort: ["-id"],
+          })
+        ),
+      ]);
+
+      const statsMap: Record<string, { count: number; images: string[] }> = {};
+      (componentsData as Component[]).forEach((c) => {
+        const locId =
+          typeof c.location === "object" && c.location !== null
+            ? String((c.location as Box).id)
+            : c.location
+            ? String(c.location)
+            : null;
+        if (!locId) return;
+        if (!statsMap[locId]) {
+          statsMap[locId] = { count: 0, images: [] };
+        }
+        statsMap[locId].count += 1;
+        if (c.main_image && statsMap[locId].images.length < 4) {
+          statsMap[locId].images.push(getFileUrl(c.main_image));
+        }
+      });
+
+      setBoxStats(statsMap);
+      setBoxes(boxesData as Box[]);
     } catch (error) {
       console.error("Error fetching boxes:", error);
       toast.error("Failed to load boxes");
@@ -204,7 +236,11 @@ export function Boxes() {
             </p>
           </div>
         ) : (
-          filteredBoxes.map((box, idx) => (
+          filteredBoxes.map((box, idx) => {
+            const stat = boxStats[String(box.id)] || { count: 0, images: [] };
+            const coverImages = stat.images;
+
+            return (
             <motion.div
               key={box.id}
               initial={{ opacity: 0, y: 20, scale: 0.97 }}
@@ -216,55 +252,97 @@ export function Boxes() {
                 ease: [0.22, 1, 0.36, 1],
               }}
             >
-            <CardSpotlight className="p-5 flex flex-col h-full">
+            <CardSpotlight className="p-4 flex flex-col h-full">
               <div className="flex flex-col h-full justify-between gap-4">
                 <div>
-                  <div className="flex justify-between items-start gap-3">
-                    <div className="flex items-start gap-3.5 min-w-0">
-                      <div className="size-11 rounded-xl bg-gradient-to-br from-cyan-500/15 to-indigo-500/15 border border-cyan-400/25 flex items-center justify-center text-cyan-600 dark:text-cyan-300 shrink-0">
-                        <Warehouse className="w-5 h-5" />
+                  {/* Spotify-style 2x2 Mosaic Cover */}
+                  <div className="aspect-[16/10] w-full rounded-xl overflow-hidden mb-4 relative border border-slate-200/70 dark:border-white/10 bg-slate-100/90 dark:bg-[#070b15]">
+                    {coverImages.length >= 4 ? (
+                      <div className="grid grid-cols-2 grid-rows-2 w-full h-full gap-px bg-slate-200/40 dark:bg-white/10">
+                        {coverImages.slice(0, 4).map((src, i) => (
+                          <img
+                            key={i}
+                            src={src}
+                            alt=""
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover bg-white"
+                          />
+                        ))}
                       </div>
-                      <div className="min-w-0">
-                        <h3 className="font-bold text-base text-slate-900 dark:text-white truncate">
-                          {box.name}
-                        </h3>
-                        <div className="mt-1">
-                          <TechBadge
-                            tone={box.unique_id ? "cyan" : "slate"}
-                            mono
-                          >
-                            {box.unique_id || "NO-ID"}
-                          </TechBadge>
-                        </div>
+                    ) : coverImages.length >= 2 ? (
+                      <div className="grid grid-cols-2 w-full h-full gap-px bg-slate-200/40 dark:bg-white/10">
+                        {coverImages.slice(0, 2).map((src, i) => (
+                          <img
+                            key={i}
+                            src={src}
+                            alt=""
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover bg-white"
+                          />
+                        ))}
                       </div>
+                    ) : coverImages.length === 1 ? (
+                      <img
+                        src={coverImages[0]}
+                        alt={box.name}
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover bg-white"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center bg-grid-pattern text-blue-500/35">
+                        <Warehouse className="w-12 h-12" />
+                      </div>
+                    )}
+
+                    {/* Component Count Pill */}
+                    <div className="absolute top-2.5 left-2.5 z-10">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-950/88 text-white border border-white/20 px-2.5 py-0.5 text-[11px] font-mono font-semibold shadow-md backdrop-blur-md">
+                        {stat.count} {stat.count === 1 ? "part" : "parts"}
+                      </span>
                     </div>
 
-                    <div className="flex gap-1 opacity-100 sm:opacity-0 sm:group-hover/spotlight:opacity-100 transition-opacity shrink-0">
+                    {/* Actions Overlay */}
+                    <div className="absolute top-2 right-2 flex gap-1 opacity-100 sm:opacity-0 sm:group-hover/spotlight:opacity-100 transition-opacity z-10">
                       <button
                         type="button"
                         onClick={() => handleOpenModal(box)}
                         title="Edit box"
-                        className="size-8 flex items-center justify-center rounded-full hover:bg-slate-100 dark:hover:bg-white/10 text-slate-500 hover:text-cyan-500 dark:hover:text-cyan-300 transition-colors cursor-pointer"
+                        className="size-8 flex items-center justify-center rounded-full bg-slate-950/85 border border-white/20 text-white hover:text-blue-400 transition-colors shadow-md cursor-pointer"
                       >
-                        <Edit2 className="w-4 h-4" />
+                        <Edit2 className="w-3.5 h-3.5" />
                       </button>
                       <button
                         type="button"
                         onClick={() => confirmDelete(box)}
                         title="Delete box"
-                        className="size-8 flex items-center justify-center rounded-full hover:bg-rose-500/10 text-slate-500 hover:text-rose-500 transition-colors cursor-pointer"
+                        className="size-8 flex items-center justify-center rounded-full bg-slate-950/85 border border-white/20 text-white hover:text-rose-400 transition-colors shadow-md cursor-pointer"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
 
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-bold text-base text-slate-900 dark:text-white truncate">
+                      {box.name}
+                    </h3>
+                    <TechBadge
+                      tone={box.unique_id ? "cyan" : "slate"}
+                      mono
+                    >
+                      {box.unique_id || "NO-ID"}
+                    </TechBadge>
+                  </div>
+
                   {box.description ? (
-                    <p className="text-sm text-slate-500 dark:text-slate-400 line-clamp-2 mt-3.5 leading-relaxed">
+                    <p className="text-sm text-slate-500 dark:text-slate-400 line-clamp-2 mt-2 leading-relaxed">
                       {box.description}
                     </p>
                   ) : (
-                    <p className="text-xs text-slate-400 dark:text-slate-500 mt-3.5 italic">
+                    <p className="text-xs text-slate-400 dark:text-slate-500 mt-2 italic">
                       No container notes specified.
                     </p>
                   )}
@@ -273,7 +351,7 @@ export function Boxes() {
                 <div className="pt-3 border-t border-slate-200/70 dark:border-white/8 flex items-center justify-between">
                   <Link
                     to={`/inventory?location=${box.id}`}
-                    className="text-xs font-semibold text-cyan-600 dark:text-cyan-400 hover:text-cyan-500 inline-flex items-center gap-1.5 group/link"
+                    className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-500 inline-flex items-center gap-1.5 group/link"
                   >
                     <span>Browse Box Contents</span>
                     <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover/link:translate-x-0.5" />
@@ -282,7 +360,8 @@ export function Boxes() {
               </div>
             </CardSpotlight>
             </motion.div>
-          ))
+            );
+          })
         )}
       </div>
 
