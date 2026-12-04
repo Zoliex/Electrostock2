@@ -13,7 +13,7 @@ export default defineConfig(({mode}) => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg'],
+        includeAssets: ['favicon.png', 'icon-192.png', 'icon-512.png'],
         workbox: {
           maximumFileSizeToCacheInBytes: 5000000, // 5MB
           navigateFallbackDenylist: [/^\/directus/, /^\/api/],
@@ -22,20 +22,20 @@ export default defineConfig(({mode}) => {
           name: 'ElectroStock',
           short_name: 'ElectroStock',
           description: 'Electronic Component Inventory Management',
-          theme_color: '#0f172a',
-          background_color: '#0f172a',
+          theme_color: '#060913',
+          background_color: '#060913',
           display: 'standalone',
           icons: [
             {
-              src: 'icon.svg',
+              src: 'icon-192.png',
               sizes: '192x192',
-              type: 'image/svg+xml',
+              type: 'image/png',
               purpose: 'any maskable'
             },
             {
-              src: 'icon.svg',
+              src: 'icon-512.png',
               sizes: '512x512',
-              type: 'image/svg+xml',
+              type: 'image/png',
               purpose: 'any maskable'
             }
           ]

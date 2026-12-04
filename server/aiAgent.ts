@@ -52,6 +52,9 @@ export interface AgentDebugLog {
 interface PersistedAgentState {
   autoLoopEnabled: boolean;
   lastWeeklyAuditAt: string | null;
+  lastValueCategoryAuditAt: string | null;
+  eligibleValueCategoryIds: number[];
+  classifiedCategoryIds: number[];
   proposals: AgentProposal[];
   debugLogs: AgentDebugLog[];
 }
@@ -95,6 +98,13 @@ class LocalAiAgent {
         return {
           autoLoopEnabled: raw.autoLoopEnabled !== false,
           lastWeeklyAuditAt: raw.lastWeeklyAuditAt || null,
+          lastValueCategoryAuditAt: raw.lastValueCategoryAuditAt || null,
+          eligibleValueCategoryIds: Array.isArray(raw.eligibleValueCategoryIds)
+            ? raw.eligibleValueCategoryIds.map(Number)
+            : [],
+          classifiedCategoryIds: Array.isArray(raw.classifiedCategoryIds)
+            ? raw.classifiedCategoryIds.map(Number)
+            : [],
           proposals: sanitizedProposals,
           debugLogs: Array.isArray(raw.debugLogs) ? raw.debugLogs.slice(0, 40) : [],
         };
@@ -105,6 +115,9 @@ class LocalAiAgent {
     return {
       autoLoopEnabled: true,
       lastWeeklyAuditAt: null,
+      lastValueCategoryAuditAt: null,
+      eligibleValueCategoryIds: [],
+      classifiedCategoryIds: [],
       proposals: [],
       debugLogs: [],
     };
@@ -167,6 +180,7 @@ class LocalAiAgent {
       isBusy: this.isBusy,
       currentTask: this.currentTask,
       lastWeeklyAuditAt: this.state.lastWeeklyAuditAt,
+      eligibleValueCategoryCount: this.state.eligibleValueCategoryIds.length,
       stats: {
         pending: pendingCount,
         approved: approvedCount,
@@ -202,6 +216,97 @@ class LocalAiAgent {
     await this.analyzeNextUnvaluedComponent(ollama.model);
   }
 
+  /**
+   * Stage 1: Ask Qwen which Directus categories actually use a single scalar electrical value+unit
+   * (e.g. Resistors, Zener Diodes, Capacitors, Inductors, Crystals, Fuses),
+   * and exclude part-number-only categories (e.g. Transistors, MCUs, ICs, Connectors, Sensors).
+   */
+  private async ensureEligibleValueCategories(
+    model: string,
+    signal: AbortSignal
+  ): Promise<number[]> {
+    const typesResp = await this.directusFetch(
+      "/items/components_types?fields=id,name,subcategory&limit=-1"
+    );
+    const types: any[] = typesResp?.data || [];
+    if (types.length === 0) return [];
+
+    const allIds = types.map((t) => Number(t.id));
+    const classifiedSet = new Set(this.state.classifiedCategoryIds);
+    const hasNewCategory = allIds.some((id) => !classifiedSet.has(id));
+    const lastAuditMs = this.state.lastValueCategoryAuditAt
+      ? new Date(this.state.lastValueCategoryAuditAt).getTime()
+      : 0;
+    const isFresh = lastAuditMs > 0 && Date.now() - lastAuditMs < SEVEN_DAYS_MS;
+
+    if (isFresh && !hasNewCategory && this.state.classifiedCategoryIds.length > 0) {
+      return this.state.eligibleValueCategoryIds;
+    }
+
+    this.currentTask = "Stage 1: Asking Qwen which categories need electrical values...";
+    const categoryList = types
+      .map(
+        (t) =>
+          `ID ${t.id}: ${t.name}${t.subcategory ? ` > ${t.subcategory}` : ""}`
+      )
+      .join("\n");
+
+    const prompt = `You are an electronics inventory engineer.
+Below is the list of component categories in our Directus database:
+${categoryList}
+
+Decide which categories represent components whose PRIMARY identifier is a single scalar electrical value + unit (for example: Resistors, Zener Diodes, Capacitors, Inductors, Crystals/Oscillators, Fuses, Potentiometers, Batteries, Fixed Voltage Regulators).
+EXCLUDE categories identified by model/part number rather than one scalar value (for example: Transistors, MOSFETs, Microcontrollers/MCUs, Op-Amps/ICs, Sensors, Displays, Connectors, Switches, Relays, LEDs, Standard/Schottky/Rectifier Diodes, Modules).
+
+Return ONLY valid JSON:
+{"eligibleIds": number[], "reason": string (<=20 words)}`;
+
+    const started = Date.now();
+    const res = await fetch(`${DEFAULT_OLLAMA_URL}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal,
+      body: JSON.stringify({
+        model,
+        stream: false,
+        format: "json",
+        keep_alive: "10m",
+        options: { temperature: 0.1, num_predict: 220 },
+        messages: [{ role: "user", content: prompt }],
+      }),
+    });
+
+    if (!res.ok) {
+      throw new Error(`Ollama Stage 1 error ${res.status}`);
+    }
+
+    const data = await res.json();
+    const raw = String(data?.message?.content || "{}");
+    const parsed = JSON.parse(raw);
+
+    const validIdSet = new Set(allIds);
+    const eligibleIds: number[] = Array.isArray(parsed.eligibleIds)
+      ? parsed.eligibleIds.map(Number).filter((id: number) => validIdSet.has(id))
+      : [];
+
+    this.pushDebugLog({
+      id: `dbg-${Date.now()}`,
+      timestamp: new Date().toISOString(),
+      task: "Stage 1: Classify categories for value extraction",
+      model,
+      durationMs: Date.now() - started,
+      prompt: `${types.length} categories sent to Qwen`,
+      rawResponse: raw,
+    });
+
+    this.state.eligibleValueCategoryIds = eligibleIds;
+    this.state.classifiedCategoryIds = allIds;
+    this.state.lastValueCategoryAuditAt = new Date().toISOString();
+    this.saveState();
+
+    return eligibleIds;
+  }
+
   async analyzeNextUnvaluedComponent(model: string) {
     if (this.isBusy || this.chatActive) return;
     this.isBusy = true;
@@ -210,10 +315,42 @@ class LocalAiAgent {
     this.activeBgAbort = bgController;
 
     try {
+      // Stage 1: Determine eligible categories dynamically via Qwen
+      const eligibleCategoryIds = await this.ensureEligibleValueCategories(
+        model,
+        bgController.signal
+      );
+      const eligibleSet = new Set(eligibleCategoryIds);
+
       const resp = await this.directusFetch(
-        "/items/components?fields=id,name,description,value,unit,type.name,package.name&limit=-1"
+        "/items/components?fields=id,name,description,value,unit,type.id,type.name,type.subcategory,package.name&limit=-1"
       );
       const components: any[] = resp?.data || [];
+
+      // Auto-dismiss any stale pending value_unit proposals for excluded categories
+      const compTypeMap = new Map<number, number>();
+      for (const c of components) {
+        const tid = typeof c.type === "object" && c.type ? c.type.id : c.type;
+        if (tid) compTypeMap.set(Number(c.id), Number(tid));
+      }
+      let cleanedAny = false;
+      for (const p of this.state.proposals) {
+        if (p.type === "value_unit" && p.status === "pending" && p.componentId) {
+          const tid = compTypeMap.get(Number(p.componentId));
+          if (!tid || !eligibleSet.has(tid)) {
+            p.status = "dismissed";
+            p.resolvedAt = new Date().toISOString();
+            p.reason = "Category excluded by Qwen Stage-1 filter";
+            cleanedAny = true;
+          }
+        }
+      }
+      if (cleanedAny) this.saveState();
+
+      if (eligibleSet.size === 0) {
+        this.currentTask = null;
+        return;
+      }
 
       const handledCompIds = new Set(
         this.state.proposals
@@ -221,11 +358,16 @@ class LocalAiAgent {
           .map((p) => p.componentId!)
       );
 
-      const candidate = components.find(
-        (c) =>
+      // Stage 2: Pick next unvalued component strictly within Qwen-approved categories
+      const candidate = components.find((c) => {
+        const tid = typeof c.type === "object" && c.type ? c.type.id : c.type;
+        return (
+          tid &&
+          eligibleSet.has(Number(tid)) &&
           (!c.value || String(c.value).trim() === "") &&
           !handledCompIds.has(Number(c.id))
-      );
+        );
+      });
 
       if (!candidate) {
         this.currentTask = null;
@@ -309,6 +451,11 @@ class LocalAiAgent {
           error: err.message,
         });
       }
+    } catch (err: any) {
+      if (err?.name === "AbortError" || bgController.signal.aborted) {
+        return;
+      }
+      console.warn("[AI Agent] analyzeNextUnvaluedComponent error:", err?.message || err);
     } finally {
       if (this.activeBgAbort === bgController) this.activeBgAbort = null;
       this.isBusy = false;
@@ -535,6 +682,11 @@ Return ONLY JSON: {"shouldMerge": boolean, "confidence": number (0-100), "reason
         this.state.lastWeeklyAuditAt = new Date().toISOString();
         this.saveState();
       }
+    } catch (err: any) {
+      if (err?.name === "AbortError" || bgController.signal.aborted) {
+        return;
+      }
+      console.warn("[AI Agent] analyzeNextUnvaluedComponent error:", err?.message || err);
     } finally {
       if (this.activeBgAbort === bgController) this.activeBgAbort = null;
       this.isBusy = false;
