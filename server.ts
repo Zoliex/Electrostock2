@@ -14,7 +14,7 @@ import { getLcscComponentDetails, searchCatalogComponents } from "./server/lcsc.
 import { setupScannerWebSocket, getLocalNetworkAddresses } from "./server/scannerWs.ts";
 import { estimateComponentPrice } from "./server/autoPrice.ts";
 import { getOllamaStatus, extractComponentValueWithOllama } from "./src/lib/ollama.ts";
-import { splitValueAndUnit } from "./src/lib/units.ts";
+import { toSiValueAndUnit } from "./src/lib/units.ts";
 import { aiAgent } from "./server/aiAgent.ts";
 
 dotenv.config();
@@ -437,9 +437,9 @@ async function startServer() {
       if (data.description) {
         data.description = data.description.replace(/\\n/g, '\n');
       }
-      const split = splitValueAndUnit(data.value, data.unit);
-      data.value = split.value;
-      data.unit = split.unit;
+      const si = toSiValueAndUnit(data.value, data.unit);
+      data.value = si.value;
+      data.unit = si.unit;
 
       res.json(data);
     } catch (error: any) {
@@ -576,6 +576,23 @@ async function startServer() {
     const id = Number(req.params.id);
     if (!Number.isFinite(id)) return res.status(400).json({ error: "Invalid component ID" });
     res.json({ proposal: aiAgent.getPendingProposalForComponent(id) });
+  });
+
+  app.post("/api/agent/component/:id/resolve", (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isFinite(id)) return res.status(400).json({ error: "Invalid component ID" });
+    const { value, unit } = req.body || {};
+    const out = aiAgent.resolveComponentProposals(id, value ?? null, unit ?? null);
+    res.json(out);
+  });
+
+  app.post("/api/agent/migrate-si", async (_req, res) => {
+    try {
+      const result = await aiAgent.migrateExistingValuesToSi();
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
   });
 
   app.get("/api/agent/state", async (_req, res) => {

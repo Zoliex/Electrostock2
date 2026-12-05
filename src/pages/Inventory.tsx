@@ -30,7 +30,12 @@ import {
 } from "../lib/directus";
 import { readItems, aggregate, updateItem, deleteItem } from "@directus/sdk";
 import { BarcodeScanner } from "../components/BarcodeScanner";
-import { ELECTRONIC_UNIT_GROUPS } from "../lib/units";
+import {
+  ELECTRONIC_UNIT_GROUPS,
+  formatSiValue,
+  getSiBaseUnit,
+  parseSearchQueryToSiFilters,
+} from "../lib/units";
 import { CardSpotlight } from "../components/ui/card-spotlight";
 import { PlaceholdersAndVanishInput } from "../components/ui/placeholders-and-vanish-input";
 import {
@@ -297,28 +302,71 @@ export function Inventory() {
     const filter: any = { _and: [] };
 
     if (searchQuery) {
-      filter._and.push({
-        _or: [
-          { name: { _icontains: searchQuery } },
-          { description: { _icontains: searchQuery } },
-          { barcode: { _icontains: searchQuery } },
-          { packet_reference: { _icontains: searchQuery } },
-          { value: { _icontains: searchQuery } },
-          { unit: { _icontains: searchQuery } },
-        ],
-      });
-    }
-
-    if (valueFilter.trim()) {
-      filter._and.push({ value: { _icontains: valueFilter.trim() } });
+      const orClauses: any[] = [
+        { name: { _icontains: searchQuery } },
+        { description: { _icontains: searchQuery } },
+        { barcode: { _icontains: searchQuery } },
+        { packet_reference: { _icontains: searchQuery } },
+        { value: { _icontains: searchQuery } },
+        { unit: { _icontains: searchQuery } },
+      ];
+      const siMatch = parseSearchQueryToSiFilters(searchQuery);
+      if (siMatch) {
+        orClauses.push({
+          _and: [{ value: { _eq: siMatch.siValue } }, { unit: { _eq: siMatch.siUnit } }],
+        });
+        orClauses.push({
+          _and: [{ value: { _eq: siMatch.humanValue } }, { unit: { _eq: siMatch.humanUnit } }],
+        });
+      }
+      filter._and.push({ _or: orClauses });
     }
 
     if (unitFilter === "__missing__") {
       filter._and.push({
         _or: [{ value: { _null: true } }, { value: { _eq: "" } }],
       });
+      if (valueFilter.trim()) {
+        filter._and.push({ value: { _icontains: valueFilter.trim() } });
+      }
+    } else if (valueFilter.trim() && unitFilter) {
+      const siPair = parseSearchQueryToSiFilters(valueFilter.trim(), unitFilter);
+      if (siPair) {
+        filter._and.push({
+          _or: [
+            { _and: [{ value: { _eq: siPair.siValue } }, { unit: { _eq: siPair.siUnit } }] },
+            {
+              _and: [
+                { value: { _icontains: valueFilter.trim() } },
+                { unit: { _eq: unitFilter } },
+              ],
+            },
+          ],
+        });
+      } else {
+        filter._and.push({ value: { _icontains: valueFilter.trim() } });
+        filter._and.push({ unit: { _eq: unitFilter } });
+      }
+    } else if (valueFilter.trim()) {
+      const siSolo = parseSearchQueryToSiFilters(valueFilter.trim());
+      if (siSolo) {
+        filter._and.push({
+          _or: [
+            { value: { _icontains: valueFilter.trim() } },
+            { _and: [{ value: { _eq: siSolo.siValue } }, { unit: { _eq: siSolo.siUnit } }] },
+            { _and: [{ value: { _eq: siSolo.humanValue } }, { unit: { _eq: siSolo.humanUnit } }] },
+          ],
+        });
+      } else {
+        filter._and.push({ value: { _icontains: valueFilter.trim() } });
+      }
     } else if (unitFilter) {
-      filter._and.push({ unit: { _eq: unitFilter } });
+      const baseUnit = getSiBaseUnit(unitFilter);
+      if (baseUnit && baseUnit !== unitFilter) {
+        filter._and.push({ unit: { _in: [unitFilter, baseUnit] } });
+      } else {
+        filter._and.push({ unit: { _eq: unitFilter } });
+      }
     }
 
     if (selectedCategories.length > 0) {
@@ -1448,9 +1496,12 @@ export function Inventory() {
                           {subcategoryName ? ` › ${subcategoryName}` : ""}
                         </p>
                         {comp.value ? (
-                          <TechBadge tone="cyan" mono>
-                            {comp.value}
-                            {comp.unit ? ` ${comp.unit}` : ""}
+                          <TechBadge
+                            tone="cyan"
+                            mono
+                            title={`SI stored: ${comp.value}${comp.unit ? ` ${comp.unit}` : ""}`}
+                          >
+                            {formatSiValue(comp.value, comp.unit)}
                           </TechBadge>
                         ) : (
                           <span className="text-[10px] font-mono text-slate-400 shrink-0">

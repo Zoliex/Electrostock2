@@ -33,6 +33,11 @@ import {
 import { readItems, uploadFiles, createItem, readItem, updateItem } from "@directus/sdk";
 import { BarcodeScanner } from "../components/BarcodeScanner";
 import {
+  inferCategoryValueSpec,
+  toHumanValueAndUnit,
+  toSiValueAndUnit,
+} from "../lib/units";
+import {
   fetchLcscComponent,
   normalizeLcscCode,
   formatLcscMarkdown,
@@ -394,6 +399,8 @@ export function AddComponent() {
           })
         )) as unknown as Component;
 
+        const humanValUnit = toHumanValueAndUnit(component.value, component.unit);
+
         setFormData({
           name: isCloneMode ? `${component.name} (Copy)` : component.name,
           category:
@@ -411,8 +418,8 @@ export function AddComponent() {
             component.price !== null && component.price !== undefined
               ? String(component.price)
               : "",
-          value: component.value ? String(component.value) : "",
-          unit: component.unit ? String(component.unit) : "",
+          value: humanValUnit.value || "",
+          unit: humanValUnit.unit || "",
           storageLocation:
             typeof component.location === "object"
               ? component.location?.id?.toString() || ""
@@ -849,6 +856,8 @@ export function AddComponent() {
       const catMatch = matchCategoryAndSubcategory(categories, data.category, data.subcategory);
       const pkgMatch = matchPackageOption(packages, data.package);
 
+      const aiHuman = toHumanValueAndUnit(data.value, data.unit);
+
       setFormData((prev) => ({
         ...prev,
         description:
@@ -859,8 +868,8 @@ export function AddComponent() {
         subcategory: catMatch.matched ? catMatch.matched.subcategory || "" : prev.subcategory,
         pkg: pkgMatch.matched ? String(pkgMatch.matched.id) : prev.pkg,
         packetReference: prev.packetReference || data.packet_reference || "",
-        value: prev.value || data.value || "",
-        unit: prev.value ? prev.unit : data.unit || prev.unit || ""
+        value: prev.value || aiHuman.value || "",
+        unit: prev.value ? prev.unit : aiHuman.unit || prev.unit || ""
       }));
 
       if (data.keywords && Array.isArray(data.keywords)) {
@@ -1359,6 +1368,20 @@ export function AddComponent() {
             ? parseFloat(formData.price.replace(",", "."))
             : null;
 
+        const selectedCatObj = categories.find((c) => c.id === Number(formData.category));
+        const catHintSi = inferCategoryValueSpec(
+          selectedCatObj?.name,
+          selectedCatObj?.subcategory
+        ).siUnit;
+
+        const rawEntryValue = isBatchMode ? item.value || null : formData.value.trim() || null;
+        const rawEntryUnit = isBatchMode
+          ? item.unit || null
+          : formData.value.trim()
+          ? formData.unit.trim() || null
+          : null;
+        const siStored = toSiValueAndUnit(rawEntryValue, rawEntryUnit, catHintSi);
+
         const componentData: any = {
           name: isBatchMode
             ? `${formData.name} (${item.value}${item.unit ? " " + item.unit : ""})`
@@ -1366,14 +1389,8 @@ export function AddComponent() {
           description: formData.description,
           quantity_available: item.quantity,
           price: parsedPrice !== null && !isNaN(parsedPrice) ? parsedPrice : null,
-          value: isBatchMode
-            ? item.value || null
-            : formData.value.trim() || null,
-          unit: isBatchMode
-            ? item.unit || null
-            : formData.value.trim()
-            ? formData.unit.trim() || null
-            : null,
+          value: siStored.value,
+          unit: siStored.value ? siStored.unit : null,
           location:
             formData.storageLocation && formData.storageLocation !== "0"
               ? formData.storageLocation
@@ -1412,6 +1429,18 @@ export function AddComponent() {
 
         if (isEditMode && id && !isBatchMode) {
           await directus.request(updateItem("components", Number(id), componentData));
+          if (componentData.value) {
+            fetch(`/api/agent/component/${Number(id)}/resolve`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                value: componentData.value,
+                unit: componentData.unit,
+              }),
+            })
+              .then(() => window.dispatchEvent(new Event("agent-proposals-updated")))
+              .catch(() => {});
+          }
         } else {
           const newComponentRes = await directus.request(createItem("components", componentData));
           componentId = (newComponentRes as any).id;

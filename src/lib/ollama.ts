@@ -1,4 +1,4 @@
-import { normalizeElectronicUnit, splitValueAndUnit } from "./units";
+import { SiBaseUnit, toSiValueAndUnit } from "./units";
 
 const DEFAULT_OLLAMA_URL = process.env.OLLAMA_URL || "http://127.0.0.1:11434";
 const DEFAULT_OLLAMA_MODEL = process.env.OLLAMA_MODEL || "qwen2.5:1.5b";
@@ -17,6 +17,8 @@ export interface OllamaValueExtraction {
   confidence: number;
   reason: string;
   model: string;
+  prompt?: string;
+  rawResponse?: string;
 }
 
 export async function getOllamaStatus(): Promise<OllamaStatusResult> {
@@ -72,54 +74,69 @@ export async function extractComponentValueWithOllama(
     name: string;
     description?: string | null;
     category?: string | null;
+    subcategory?: string | null;
     packageName?: string | null;
     targetMetric?: string | null;
+    targetSiUnit?: SiBaseUnit | null;
   },
   requestedModel?: string,
-  externalSignal?: AbortSignal
+  externalSignal?: AbortSignal,
+  onPartial?: (partial: string) => void
 ): Promise<OllamaValueExtraction> {
-  const status = await getOllamaStatus();
-  if (!status.available) {
-    throw new Error(status.error || "Local Ollama service is not running");
+  let model = requestedModel || DEFAULT_OLLAMA_MODEL;
+  if (!requestedModel) {
+    const status = await getOllamaStatus();
+    if (!status.available) {
+      throw new Error(status.error || "Local Ollama service is not running");
+    }
+    model = status.model || DEFAULT_OLLAMA_MODEL;
   }
 
-  const model = requestedModel || status.model || DEFAULT_OLLAMA_MODEL;
   const cleanDescription = (component.description || "")
     .replace(/[#*`|]/g, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 700);
+    .slice(0, 520);
 
-  const systemPrompt = `You are an electronics component engineering parser.
-Extract the PRIMARY electrical/numeric value and unit from the component title and description.
-Return ONLY valid JSON with this exact schema:
-{
-  "value": string or null,
-  "unit": string or null,
-  "confidence": number (0 to 100),
-  "reason": string (short explanation <= 12 words)
-}
+  const unitInstruction = component.targetSiUnit
+    ? `Required physical dimension: base SI unit "${component.targetSiUnit}" (you may output standard multiples such as mΩ/Ω/kΩ/MΩ for Ω, pF/nF/µF/F for F, nH/µH/mH/H for H, mV/V for V, µA/mA/A for A, mW/W for W, Hz/kHz/MHz/GHz for Hz — it will be converted to SI "${component.targetSiUnit}"). Do NOT extract an unrelated rating (e.g. do NOT return 50V voltage rating when capacitance F is requested!).`
+    : `Allowed units ONLY: "mΩ", "Ω", "kΩ", "MΩ", "pF", "nF", "µF", "mF", "F", "nH", "µH", "mH", "H", "mV", "V", "µA", "mA", "A", "mW", "W", "Hz", "kHz", "MHz", "GHz".`;
 
+  const systemPrompt = `Extract the PRIMARY scalar electrical value and unit from an electronic component.
+Return ONLY valid JSON: {"value": string or null, "unit": string or null, "confidence": number, "reason": string}
 Rules:
-1. ${component.targetMetric ? `TARGET METRIC TO EXTRACT: "${component.targetMetric}". Extract ONLY this metric!` : "Extract the single most defining electrical/numeric value for this component type."}
-2. "value" MUST contain ONLY the numeric value (NO unit letters! e.g. "800", NOT "800mA"; "10", NOT "10kΩ").
-3. Allowed units ONLY: "mΩ", "Ω", "kΩ", "MΩ", "pF", "nF", "µF", "mF", "F", "nH", "µH", "mH", "H", "mV", "V", "mA", "A", "mW", "W", "Hz", "kHz", "MHz", "GHz", "KB", "MB", "pins", "%".
-4. For resistors ("4R7" -> value "4.7" unit "Ω", "4K7" -> value "4.7" unit "kΩ", "100R" -> value "100" unit "Ω").
-5. If the target metric is NOT present in the title or description, return {"value": null, "unit": null, "confidence": 85, "reason": "Target metric not found in specs"}.
-6. Do NOT invent values not supported by the title or description.`;
+1. ${
+    component.targetMetric
+      ? `TARGET MEASUREMENT: "${component.targetMetric}". Extract ONLY this measurement!`
+      : "Extract the single defining electrical value for this component."
+  }
+2. "value" MUST be a number only (e.g. "10", "4.7", "100", "0.1" — NEVER include unit letters in value).
+3. ${unitInstruction}
+4. Engineering codes: "4R7" -> value "4.7" unit "Ω", "4K7" -> value "4.7" unit "kΩ", "100R" -> value "100" unit "Ω", "104" MLCC -> value "100" unit "nF".
+5. If the requested measurement is NOT present in Title or Description, return {"value": null, "unit": null, "confidence": 85, "reason": "Target value not in text"}. Never guess.`;
 
+  const catFull = [component.category, component.subcategory].filter(Boolean).join(" > ");
   const userPrompt = [
-    component.targetMetric ? `Target Metric: ${component.targetMetric}` : "",
+    component.targetMetric
+      ? `Requested Measurement: ${component.targetMetric}${
+          component.targetSiUnit ? ` (SI base: ${component.targetSiUnit})` : ""
+        }`
+      : "",
     `Title: ${component.name}`,
-    component.category ? `Category: ${component.category}` : "",
+    catFull ? `Category: ${catFull}` : "",
     component.packageName ? `Package: ${component.packageName}` : "",
-    cleanDescription ? `Description: ${cleanDescription}` : "Description: (none)",
+    cleanDescription ? `Specs: ${cleanDescription}` : "Specs: (none)",
   ]
     .filter(Boolean)
     .join("\n");
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 35000);
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 90000);
+
   const onExternalAbort = () => controller.abort();
   if (externalSignal) {
     if (externalSignal.aborted) controller.abort();
@@ -133,12 +150,15 @@ Rules:
       signal: controller.signal,
       body: JSON.stringify({
         model,
-        stream: false,
+        stream: true,
         format: "json",
-        keep_alive: "10m",
+        keep_alive: "30m",
         options: {
-          temperature: 0.1,
-          num_predict: 160,
+          temperature: 0.05,
+          num_ctx: 768,
+          num_thread: 4,
+          num_batch: 256,
+          num_predict: 110,
         },
         messages: [
           { role: "system", content: systemPrompt },
@@ -147,13 +167,38 @@ Rules:
       }),
     });
 
-    if (!res.ok) {
-      const txt = await res.text();
+    if (!res.ok || !res.body) {
+      const txt = await res.text().catch(() => "");
       throw new Error(`Ollama API error ${res.status}: ${txt}`);
     }
 
-    const data = await res.json();
-    const rawContent = String(data?.message?.content || "{}").trim();
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    let rawContent = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop() || "";
+      for (const line of lines) {
+        const tr = line.trim();
+        if (!tr) continue;
+        try {
+          const chunk = JSON.parse(tr);
+          if (chunk?.message?.content) {
+            rawContent += chunk.message.content;
+            onPartial?.(rawContent);
+          }
+        } catch {
+          // ignore partial JSON frame
+        }
+      }
+    }
+
+    rawContent = rawContent.trim() || "{}";
 
     let parsed: any = {};
     try {
@@ -161,26 +206,57 @@ Rules:
     } catch {
       const jsonMatch = rawContent.match(/\{[\s\S]*\}/);
       if (jsonMatch) {
-        parsed = JSON.parse(jsonMatch[0]);
+        try {
+          parsed = JSON.parse(jsonMatch[0]);
+        } catch {
+          parsed = {};
+        }
       }
     }
 
-    const { value: val, unit } = splitValueAndUnit(parsed.value, parsed.unit);
+    // Convert immediately to strict SI base unit!
+    let { value: siVal, unit: siUnit } = toSiValueAndUnit(
+      parsed.value,
+      parsed.unit,
+      component.targetSiUnit
+    );
+
+    // Dimension guard: if category demands a specific SI base unit (e.g. F for Capacitor),
+    // reject mismatched physical units (e.g. 50 V voltage rating or 10 % tolerance)
+    let rejectionReason: string | null = null;
+    if (siVal && component.targetSiUnit && siUnit !== component.targetSiUnit) {
+      rejectionReason = `Rejected mismatched unit "${siUnit || "none"}" (expected ${component.targetSiUnit})`;
+      siVal = null;
+      siUnit = null;
+    }
 
     const rawConf = Number(parsed.confidence);
     const confidence = Number.isFinite(rawConf)
       ? Math.max(0, Math.min(100, Math.round(rawConf)))
-      : val
-      ? 70
+      : siVal
+      ? 75
       : 80;
 
     return {
-      value: val,
-      unit,
+      value: siVal,
+      unit: siVal ? siUnit : null,
       confidence,
-      reason: String(parsed.reason || (val ? "Extracted from specs" : "No scalar value needed")).slice(0, 140),
+      reason: String(
+        rejectionReason ||
+          parsed.reason ||
+          (siVal ? "Extracted & converted to SI" : "Target value not found in specs")
+      ).slice(0, 140),
       model,
+      prompt: `${systemPrompt}\n\n${userPrompt}`,
+      rawResponse: rawContent,
     };
+  } catch (err: any) {
+    if (timedOut && !externalSignal?.aborted) {
+      const timeoutErr: any = new Error("Ollama inference timed out after 90s");
+      timeoutErr.isTimeout = true;
+      throw timeoutErr;
+    }
+    throw err;
   } finally {
     clearTimeout(timeout);
     if (externalSignal) {

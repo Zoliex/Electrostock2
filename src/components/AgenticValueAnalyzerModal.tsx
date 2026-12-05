@@ -14,7 +14,11 @@ import {
 } from "lucide-react";
 import { directus, Component, ComponentPackage, ComponentType } from "../lib/directus";
 import { updateItem } from "@directus/sdk";
-import { ELECTRONIC_UNIT_GROUPS } from "../lib/units";
+import {
+  ELECTRONIC_UNIT_GROUPS,
+  toHumanValueAndUnit,
+  toSiValueAndUnit,
+} from "../lib/units";
 import { AnimatedModal } from "./ui/animated-modal";
 import { GradientPillButton } from "./ui/gradient-pill-button";
 import { TechBadge } from "./ui/tech-badge";
@@ -91,14 +95,17 @@ export function AgenticValueAnalyzerModal({
       : components;
 
     setQueueItems(
-      targetList.map((c) => ({
-        component: c,
-        status: "queued",
-        value: c.value ? String(c.value) : "",
-        unit: c.unit ? String(c.unit) : "",
-        confidence: 0,
-        reason: "",
-      }))
+      targetList.map((c) => {
+        const human = toHumanValueAndUnit(c.value, c.unit);
+        return {
+          component: c,
+          status: "queued",
+          value: human.value || "",
+          unit: human.unit || "",
+          confidence: 0,
+          reason: "",
+        };
+      })
     );
   }, [isOpen, onlyUnvalued, components, isRunning]);
 
@@ -172,19 +179,21 @@ export function AgenticValueAnalyzerModal({
           throw new Error(data.error || "Extraction failed");
         }
 
-        const extractedVal = data.value ? String(data.value) : "";
-        const extractedUnit = data.unit ? String(data.unit) : "";
+        const si = toSiValueAndUnit(data.value, data.unit);
+        const human = toHumanValueAndUnit(si.value, si.unit);
+        const extractedVal = human.value || "";
+        const extractedUnit = human.unit || "";
         const confidence = Number(data.confidence) || 0;
         const reason = String(data.reason || "");
 
         let nextStatus: AnalyzedItemState["status"] = "done";
 
-        if (autoSaveHighConf && confidence >= 75 && extractedVal) {
+        if (autoSaveHighConf && confidence >= 75 && si.value) {
           try {
             await directus.request(
               updateItem("components", comp.id, {
-                value: extractedVal,
-                unit: extractedUnit || null,
+                value: si.value,
+                unit: si.unit || null,
               } as any)
             );
             nextStatus = "saved";
@@ -240,10 +249,11 @@ export function AgenticValueAnalyzerModal({
     if (!item) return;
 
     try {
+      const si = toSiValueAndUnit(item.value, item.unit);
       await directus.request(
         updateItem("components", compId, {
-          value: item.value.trim() || null,
-          unit: item.value.trim() ? item.unit.trim() || null : null,
+          value: si.value,
+          unit: si.value ? si.unit : null,
         } as any)
       );
       setQueueItems((prev) =>
@@ -266,10 +276,12 @@ export function AgenticValueAnalyzerModal({
     let savedCount = 0;
     for (const item of ready) {
       try {
+        const si = toSiValueAndUnit(item.value, item.unit);
+        if (!si.value) continue;
         await directus.request(
           updateItem("components", item.component.id, {
-            value: item.value.trim(),
-            unit: item.unit.trim() || null,
+            value: si.value,
+            unit: si.unit,
           } as any)
         );
         savedCount++;

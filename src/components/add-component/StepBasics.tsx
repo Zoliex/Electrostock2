@@ -38,7 +38,12 @@ import { Input, Select } from "../ui/input";
 import { Label, LabelInputContainer } from "../ui/label";
 import { GradientPillButton } from "../ui/gradient-pill-button";
 import { TechBadge } from "../ui/tech-badge";
-import { ELECTRONIC_UNIT_GROUPS } from "../../lib/units";
+import {
+  ELECTRONIC_UNIT_GROUPS,
+  formatSiValue,
+  inferCategoryValueSpec,
+  toSiValueAndUnit,
+} from "../../lib/units";
 import { cn } from "../../lib/utils";
 
 interface StepBasicsProps {
@@ -840,25 +845,39 @@ export const StepBasics: React.FC<StepBasicsProps> = ({
           </LabelInputContainer>
         </div>
 
-        {/* Component Value & Unit (Optional) */}
+        {/* Component Value & Unit (Saved strictly in SI base units) */}
         <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.02] p-4 sm:p-5 space-y-3.5">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
               Primary Electrical Value & Unit{" "}
-              <span className="font-normal text-slate-400">(optional, auto-filled by Gemini AI)</span>
+              <span className="font-normal text-slate-400">
+                (auto-saved in SI base units: Ω, F, H, V, A, W, Hz)
+              </span>
             </span>
+            {formData.value.trim() && (() => {
+              const selCat = categories.find((c) => c.id === Number(formData.category));
+              const hint = inferCategoryValueSpec(selCat?.name, selCat?.subcategory).siUnit;
+              const si = toSiValueAndUnit(formData.value, formData.unit, hint);
+              if (!si.value) return null;
+              return (
+                <TechBadge tone="cyan" mono size="sm">
+                  {formatSiValue(si.value, si.unit)} → SI: {si.value}
+                  {si.unit ? ` ${si.unit}` : ""}
+                </TechBadge>
+              );
+            })()}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <LabelInputContainer>
-              <Label htmlFor="component-value-input">Value</Label>
+              <Label htmlFor="component-value-input">Value (or shorthand like 4k7, 100nF)</Label>
               <Input
                 id="component-value-input"
                 name="value"
                 mono
                 value={formData.value}
                 onChange={onInputChange}
-                placeholder="e.g. 10, 4.7, 100, 3.3 (or leave empty)"
+                placeholder="e.g. 10, 4k7, 100nF, 3.3V (or leave empty)"
               />
             </LabelInputContainer>
 

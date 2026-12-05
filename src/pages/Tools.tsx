@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Wrench,
   Bot,
@@ -17,20 +18,27 @@ import {
   Sparkles,
   ChevronDown,
   Power,
+  Zap,
 } from "lucide-react";
 import { toast } from "sonner";
 import { directus, Component } from "../lib/directus";
 import { readItems } from "@directus/sdk";
-import { ELECTRONIC_UNIT_GROUPS, splitValueAndUnit } from "../lib/units";
+import {
+  ELECTRONIC_UNIT_GROUPS,
+  SiBaseUnit,
+  toHumanValueAndUnit,
+  toSiValueAndUnit,
+} from "../lib/units";
 import { AnimatedPillTabs } from "../components/ui/tabs";
 import { CardSpotlight } from "../components/ui/card-spotlight";
 import { GradientPillButton } from "../components/ui/gradient-pill-button";
 import { TechBadge } from "../components/ui/tech-badge";
 import { BatchBarcodes } from "./BatchBarcodes";
 import { BatchAutoPricingModal } from "../components/BatchAutoPricingModal";
+import { QuickValueEntryTool } from "../components/QuickValueEntryTool";
 import { cn } from "../lib/utils";
 
-type ToolsTab = "agent" | "chat" | "labels" | "pricing";
+type ToolsTab = "agent" | "values" | "chat" | "labels" | "pricing";
 
 interface AgentProposal {
   id: string;
@@ -72,8 +80,10 @@ interface CategoryOverviewItem {
   subcategory: string;
   eligible: boolean;
   targetMetric?: string | null;
+  targetSiUnit?: SiBaseUnit | null;
   classified: boolean;
   componentCount: number;
+  missingValueCount?: number;
 }
 
 interface LiveDebugStream {
@@ -101,7 +111,25 @@ interface AgentStateResponse {
 }
 
 export function Tools() {
-  const [activeTab, setActiveTab] = useState<ToolsTab>("agent");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTabParam = searchParams.get("tab") as ToolsTab | null;
+  const [activeTab, setActiveTabState] = useState<ToolsTab>(
+    initialTabParam && ["agent", "values", "chat", "labels", "pricing"].includes(initialTabParam)
+      ? initialTabParam
+      : "agent"
+  );
+
+  const setActiveTab = (next: ToolsTab) => {
+    setActiveTabState(next);
+    setSearchParams(
+      (prev) => {
+        if (next === "agent") prev.delete("tab");
+        else prev.set("tab", next);
+        return prev;
+      },
+      { replace: true }
+    );
+  };
 
   // Agent State
   const [agentState, setAgentState] = useState<AgentStateResponse | null>(null);
@@ -148,7 +176,7 @@ export function Tools() {
   };
 
   useEffect(() => {
-    if (activeTab !== "agent" && activeTab !== "chat") return;
+    if (activeTab !== "agent" && activeTab !== "chat" && activeTab !== "values") return;
     fetchAgentState();
     const intervalMs = activeTab === "agent" && showDebugLogs ? 1500 : 4000;
     const timer = setInterval(fetchAgentState, intervalMs);
@@ -471,7 +499,7 @@ export function Tools() {
                 Lab Tools & Local AI
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Autonomous Qwen agent monitoring, local chat, batch labels, and stock valuation.
+                Weekly SI extraction, fast manual value entry, local Qwen chat, batch labels, and valuation.
               </p>
             </div>
           </div>
@@ -494,6 +522,25 @@ export function Tools() {
                   </span>
                 ),
                 icon: <Bot className="w-3.5 h-3.5" />,
+              },
+              {
+                value: "values",
+                label: (
+                  <span className="flex items-center gap-1.5">
+                    <span>Saisie Valeurs</span>
+                    {agentState?.categoriesOverview && (() => {
+                      const missing = agentState.categoriesOverview
+                        .filter((c) => c.eligible)
+                        .reduce((acc, c) => acc + (c.missingValueCount || 0), 0);
+                      return missing > 0 ? (
+                        <span className="px-1.5 py-0.2 rounded-full bg-cyan-500/25 font-mono text-[10px]">
+                          {missing}
+                        </span>
+                      ) : null;
+                    })()}
+                  </span>
+                ),
+                icon: <Zap className="w-3.5 h-3.5" />,
               },
               {
                 value: "chat",
@@ -551,11 +598,19 @@ export function Tools() {
                 </div>
 
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Runs automatically after boot (chains category merge audit, category filter, and value extraction back-to-back, then sleeps until the next weekly cycle). Changes are only saved to Directus when you approve them below.
+                  Weekly pipeline: normalizes existing values to SI, classifies categories & target SI units, checks subcategory merges pair-by-pair, and extracts missing component values in SI format.
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <GradientPillButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setActiveTab("values")}
+                >
+                  <Zap className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Saisie Manuelle</span>
+                </GradientPillButton>
                 <GradientPillButton
                   variant={agentState?.autoLoopEnabled ? "secondary" : "primary"}
                   size="sm"
@@ -712,6 +767,7 @@ export function Tools() {
                             </div>
                             <div className="font-mono text-[10px] text-slate-400 truncate">
                               ID #{cat.id} • {cat.componentCount} parts
+                              {cat.missingValueCount ? ` (${cat.missingValueCount} sans val.)` : ""}
                               {cat.targetMetric ? ` • ${cat.targetMetric}` : ""}
                             </div>
                           </div>
@@ -814,12 +870,16 @@ export function Tools() {
               </CardSpotlight>
             ) : (
               visibleProposals.map((p) => {
-                const sanitized =
+                const human =
                   p.type === "value_unit"
-                    ? splitValueAndUnit(p.proposedValue, p.proposedUnit)
-                    : { value: null, unit: null };
-                const editVal = edits[p.id]?.value ?? (sanitized.value || "");
-                const editUnit = edits[p.id]?.unit ?? (sanitized.unit || "");
+                    ? toHumanValueAndUnit(p.proposedValue, p.proposedUnit)
+                    : { value: null, unit: null, siValue: null, siUnit: null };
+                const editVal = edits[p.id]?.value ?? (human.value || "");
+                const editUnit = edits[p.id]?.unit ?? (human.unit || "");
+                const liveSi =
+                  p.type === "value_unit" && editVal
+                    ? toSiValueAndUnit(editVal, editUnit)
+                    : { value: human.siValue, unit: human.siUnit };
                 const isPending = p.status === "pending";
                 const isBusy = resolvingId === p.id;
 
@@ -963,6 +1023,17 @@ export function Tools() {
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
                         {p.type === "value_unit" && (
                           <>
+                            {liveSi.value && (
+                              <TechBadge
+                                tone="cyan"
+                                mono
+                                size="sm"
+                                title="Valeur exacte stockée en base SI dans Directus"
+                              >
+                                SI: {liveSi.value}
+                                {liveSi.unit ? ` ${liveSi.unit}` : ""}
+                              </TechBadge>
+                            )}
                             <input
                               type="text"
                               disabled={!isPending || isBusy}
@@ -1035,6 +1106,17 @@ export function Tools() {
             )}
           </div>
         </div>
+      )}
+
+      {/* TAB 1B: FAST MANUAL MISSING-VALUE ENTRY WORKBENCH */}
+      {activeTab === "values" && (
+        <QuickValueEntryTool
+          categoriesOverview={agentState?.categoriesOverview}
+          pendingValueProposals={(agentState?.proposals || []).filter(
+            (p) => p.type === "value_unit" && p.status === "pending"
+          )}
+          onSavedProposal={() => fetchAgentState()}
+        />
       )}
 
       {/* TAB 2: LOCAL CHAT WITH QWEN */}

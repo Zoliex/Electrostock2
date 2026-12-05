@@ -2,14 +2,20 @@ import fs from "fs";
 import path from "path";
 import os from "os";
 import { getOllamaStatus, extractComponentValueWithOllama } from "../src/lib/ollama.ts";
-import { normalizeElectronicUnit, splitValueAndUnit } from "../src/lib/units.ts";
+import {
+  SiBaseUnit,
+  formatSiValue,
+  getSiBaseUnit,
+  inferCategoryValueSpec,
+  toSiValueAndUnit,
+} from "../src/lib/units.ts";
 
 const DIRECTUS_TOKEN = "MprhfY1x9EXUx-JIcxMnUzF6jY3lyC-Y";
 const DEFAULT_OLLAMA_URL = process.env.OLLAMA_URL || "http://127.0.0.1:11434";
 const DEFAULT_OLLAMA_MODEL = process.env.OLLAMA_MODEL || "qwen2.5:1.5b";
 const STATE_FILE = path.join(process.cwd(), "ai-agent-state.json");
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-const CURRENT_PROMPT_VERSION = 3;
+const CURRENT_PROMPT_VERSION = 4;
 
 export type ProposalType = "value_unit" | "category_merge";
 export type ProposalStatus = "pending" | "approved" | "dismissed";
@@ -22,7 +28,7 @@ export interface AgentProposal {
   resolvedAt?: string;
   confidence: number;
   reason: string;
-  // For value_unit proposals:
+  // For value_unit proposals (stored strictly in SI base unit):
   componentId?: number;
   componentName?: string;
   proposedValue?: string | null;
@@ -57,8 +63,10 @@ interface PersistedAgentState {
   lastWeeklyAuditAt: string | null;
   lastValueCategoryAuditAt: string | null;
   lastValueCategoryReason: string | null;
+  lastSiMigrationAt?: string | null;
   eligibleValueCategoryIds: number[];
   categoryTargetMetrics: Record<number, string>;
+  categoryTargetSiUnits: Record<number, SiBaseUnit>;
   classifiedCategoryIds: number[];
   proposals: AgentProposal[];
   debugLogs: AgentDebugLog[];
@@ -72,10 +80,39 @@ export interface LiveDebugStream {
   partialResponse: string;
 }
 
+const VALID_SI_BASE_UNITS = new Set<SiBaseUnit>(["Ω", "F", "H", "V", "A", "W", "Hz", "B"]);
+
+function parseSiUnitToken(raw?: string | null): SiBaseUnit | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (VALID_SI_BASE_UNITS.has(trimmed as SiBaseUnit)) return trimmed as SiBaseUnit;
+  return getSiBaseUnit(trimmed);
+}
+
+/**
+ * Reads MemAvailable on Linux (/proc/meminfo) so Linux page cache does not look like OOM.
+ * Falls back to os.freemem() on Windows/macOS.
+ */
+function getAvailableMemoryBytes(): number {
+  if (process.platform === "linux") {
+    try {
+      const meminfo = fs.readFileSync("/proc/meminfo", "utf-8");
+      const m = meminfo.match(/^MemAvailable:\s+(\d+)\s+kB/m);
+      if (m) {
+        return Number(m[1]) * 1024;
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+  return os.freemem();
+}
+
 class LocalAiAgent {
   private state: PersistedAgentState;
   private localPort = 3000;
   private isBusy = false;
+  private tickRunning = false;
   private currentTask: string | null = null;
   private loopTimer: NodeJS.Timeout | null = null;
   private activeBgAbort: AbortController | null = null;
@@ -93,7 +130,9 @@ class LocalAiAgent {
     try {
       if (fs.existsSync(STATE_FILE)) {
         const raw = JSON.parse(fs.readFileSync(STATE_FILE, "utf-8"));
+        const isCurrentVersion = Number(raw.promptVersion) === CURRENT_PROMPT_VERSION;
         const rawProposals: AgentProposal[] = Array.isArray(raw.proposals) ? raw.proposals : [];
+
         const sanitizedProposals = rawProposals
           .filter((p) => {
             if (p.type === "category_merge" && p.status === "pending") {
@@ -106,23 +145,30 @@ class LocalAiAgent {
           })
           .map((p) => {
             if (p.type === "value_unit" && p.proposedValue) {
-              const split = splitValueAndUnit(p.proposedValue, p.proposedUnit);
-              return { ...p, proposedValue: split.value, proposedUnit: split.unit };
+              const si = toSiValueAndUnit(p.proposedValue, p.proposedUnit);
+              return { ...p, proposedValue: si.value, proposedUnit: si.unit };
             }
             return p;
           });
-        const isCurrentVersion = Number(raw.promptVersion) === CURRENT_PROMPT_VERSION;
+
         const filteredProposals = isCurrentVersion
           ? sanitizedProposals
           : sanitizedProposals.filter(
-              (p) => !(p.type === "value_unit" && p.status === "dismissed" && p.proposedValue === null)
+              (p) =>
+                !(
+                  p.type === "value_unit" &&
+                  p.status === "dismissed" &&
+                  (!p.proposedValue || p.reason?.includes("Stage-1"))
+                )
             );
+
         return {
           promptVersion: CURRENT_PROMPT_VERSION,
           autoLoopEnabled: raw.autoLoopEnabled !== false,
           lastWeeklyAuditAt: isCurrentVersion ? raw.lastWeeklyAuditAt || null : null,
           lastValueCategoryAuditAt: isCurrentVersion ? raw.lastValueCategoryAuditAt || null : null,
           lastValueCategoryReason: isCurrentVersion ? raw.lastValueCategoryReason || null : null,
+          lastSiMigrationAt: isCurrentVersion ? raw.lastSiMigrationAt || null : null,
           eligibleValueCategoryIds:
             isCurrentVersion && Array.isArray(raw.eligibleValueCategoryIds)
               ? raw.eligibleValueCategoryIds.map(Number)
@@ -133,12 +179,18 @@ class LocalAiAgent {
             typeof raw.categoryTargetMetrics === "object"
               ? raw.categoryTargetMetrics
               : {},
+          categoryTargetSiUnits:
+            isCurrentVersion &&
+            raw.categoryTargetSiUnits &&
+            typeof raw.categoryTargetSiUnits === "object"
+              ? raw.categoryTargetSiUnits
+              : {},
           classifiedCategoryIds:
             isCurrentVersion && Array.isArray(raw.classifiedCategoryIds)
               ? raw.classifiedCategoryIds.map(Number)
               : [],
           proposals: filteredProposals,
-          debugLogs: Array.isArray(raw.debugLogs) ? raw.debugLogs.slice(0, 40) : [],
+          debugLogs: Array.isArray(raw.debugLogs) ? raw.debugLogs.slice(0, 50) : [],
         };
       }
     } catch (err) {
@@ -150,8 +202,10 @@ class LocalAiAgent {
       lastWeeklyAuditAt: null,
       lastValueCategoryAuditAt: null,
       lastValueCategoryReason: null,
+      lastSiMigrationAt: null,
       eligibleValueCategoryIds: [],
       categoryTargetMetrics: {},
+      categoryTargetSiUnits: {},
       classifiedCategoryIds: [],
       proposals: [],
       debugLogs: [],
@@ -167,7 +221,7 @@ class LocalAiAgent {
   }
 
   private pushDebugLog(log: AgentDebugLog) {
-    this.state.debugLogs = [log, ...this.state.debugLogs].slice(0, 40);
+    this.state.debugLogs = [log, ...this.state.debugLogs].slice(0, 50);
     this.saveState();
   }
 
@@ -196,12 +250,12 @@ class LocalAiAgent {
       this.runTick().catch((e) => console.warn("[AI Agent] Initial cycle error:", e));
     }, 5000);
 
-    // Hourly check to wake up for the next weekly cycle (7 days)
+    // Hourly check to wake up for the next weekly cycle (7 days) or newly added parts
     this.loopTimer = setInterval(() => {
       this.runTick().catch((e) => console.warn("[AI Agent] Hourly cycle check error:", e));
     }, 60 * 60 * 1000);
 
-    console.log("[AI Agent] Boot-chained Ollama agent scheduled (5s boot start, weekly cycle)");
+    console.log("[AI Agent] Boot-chained Ollama agent scheduled (SI mode, weekly cycle)");
   }
 
   async getPublicState() {
@@ -215,8 +269,11 @@ class LocalAiAgent {
       name: string;
       subcategory: string;
       eligible: boolean;
+      targetMetric: string | null;
+      targetSiUnit: SiBaseUnit | null;
       classified: boolean;
       componentCount: number;
+      missingValueCount: number;
     }[] = [];
 
     try {
@@ -224,20 +281,39 @@ class LocalAiAgent {
       const eligibleSet = new Set(this.state.eligibleValueCategoryIds);
       const classifiedSet = new Set(this.state.classifiedCategoryIds);
       const counts = new Map<number, number>();
+      const missingCounts = new Map<number, number>();
+
       for (const c of comps) {
         const tid = typeof c.type === "object" && c.type ? c.type.id : c.type;
-        if (tid) counts.set(Number(tid), (counts.get(Number(tid)) || 0) + 1);
+        if (tid) {
+          const numTid = Number(tid);
+          counts.set(numTid, (counts.get(numTid) || 0) + 1);
+          if (!c.value || String(c.value).trim() === "") {
+            missingCounts.set(numTid, (missingCounts.get(numTid) || 0) + 1);
+          }
+        }
       }
+
       categoriesOverview = types
-        .map((t) => ({
-          id: Number(t.id),
-          name: String(t.name || ""),
-          subcategory: String(t.subcategory || ""),
-          eligible: eligibleSet.has(Number(t.id)),
-          targetMetric: this.state.categoryTargetMetrics[Number(t.id)] || null,
-          classified: classifiedSet.has(Number(t.id)),
-          componentCount: counts.get(Number(t.id)) || 0,
-        }))
+        .map((t) => {
+          const tid = Number(t.id);
+          const inferred = inferCategoryValueSpec(t.name, t.subcategory);
+          const isClassified = classifiedSet.has(tid);
+          const isEligible = isClassified ? eligibleSet.has(tid) : inferred.eligible;
+          return {
+            id: tid,
+            name: String(t.name || ""),
+            subcategory: String(t.subcategory || ""),
+            eligible: isEligible,
+            targetMetric:
+              this.state.categoryTargetMetrics[tid] || (isEligible ? inferred.metric : null),
+            targetSiUnit:
+              this.state.categoryTargetSiUnits[tid] || (isEligible ? inferred.siUnit : null),
+            classified: isClassified,
+            componentCount: counts.get(tid) || 0,
+            missingValueCount: missingCounts.get(tid) || 0,
+          };
+        })
         .sort((a, b) => a.name.localeCompare(b.name) || a.subcategory.localeCompare(b.subcategory));
     } catch {
       // Ignore if Directus temporarily unreachable
@@ -246,12 +322,13 @@ class LocalAiAgent {
     return {
       ollama,
       autoLoopEnabled: this.state.autoLoopEnabled,
-      isBusy: this.isBusy,
+      isBusy: this.isBusy || this.tickRunning,
       currentTask: this.currentTask,
       liveDebugStream: this.liveDebugStream,
       lastWeeklyAuditAt: this.state.lastWeeklyAuditAt,
       lastValueCategoryAuditAt: this.state.lastValueCategoryAuditAt,
       lastValueCategoryReason: this.state.lastValueCategoryReason,
+      lastSiMigrationAt: this.state.lastSiMigrationAt || null,
       eligibleValueCategoryCount: this.state.eligibleValueCategoryIds.length,
       categoriesOverview,
       stats: {
@@ -280,10 +357,33 @@ class LocalAiAgent {
     );
   }
 
+  resolveComponentProposals(componentId: number, value: string | null, unit: string | null) {
+    const si = toSiValueAndUnit(value, unit);
+    let updated = 0;
+    for (const p of this.state.proposals) {
+      if (
+        p.type === "value_unit" &&
+        p.status === "pending" &&
+        Number(p.componentId) === Number(componentId)
+      ) {
+        p.status = "approved";
+        p.resolvedAt = new Date().toISOString();
+        p.proposedValue = si.value;
+        p.proposedUnit = si.unit;
+        updated++;
+      }
+    }
+    if (updated > 0) {
+      this.ragCache = null;
+      this.saveState();
+    }
+    return { updated };
+  }
+
   setAutoLoop(enabled: boolean) {
     this.state.autoLoopEnabled = enabled;
     this.saveState();
-    if (enabled && !this.isBusy && !this.chatActive) {
+    if (enabled && !this.isBusy && !this.tickRunning && !this.chatActive) {
       setTimeout(() => {
         this.runTick().catch(() => {});
       }, 250);
@@ -294,11 +394,14 @@ class LocalAiAgent {
   async runFullCycle() {
     this.state.lastWeeklyAuditAt = null;
     this.state.lastValueCategoryAuditAt = null;
+    this.state.lastSiMigrationAt = null;
     this.state.classifiedCategoryIds = [];
     this.state.eligibleValueCategoryIds = [];
     this.state.categoryTargetMetrics = {};
+    this.state.categoryTargetSiUnits = {};
+    // Re-open previously auto-dismissed components without values so they get re-evaluated cleanly
     this.state.proposals = this.state.proposals.filter(
-      (p) => !(p.type === "value_unit" && p.status === "dismissed" && p.proposedValue === null)
+      (p) => !(p.type === "value_unit" && p.status === "dismissed" && !p.proposedValue)
     );
     this.ragCache = null;
     this.saveState();
@@ -325,69 +428,199 @@ class LocalAiAgent {
     }
   }
 
-  async runTick() {
-    if (!this.state.autoLoopEnabled || this.isBusy || this.chatActive) return;
+  /**
+   * Automatically normalizes any existing non-SI component values in Directus
+   * (e.g. "10" + "kΩ" -> "10000" + "Ω", "100" + "nF" -> "0.0000001" + "F").
+   */
+  async migrateExistingValuesToSi(): Promise<{ scanned: number; migrated: number }> {
+    try {
+      this.currentTask = "Normalizing existing Directus component values to SI base units...";
+      const resp = await this.directusFetch(
+        "/items/components?fields=id,name,value,unit,type.id,type.name,type.subcategory&limit=-1"
+      );
+      const components: any[] = resp?.data || [];
+      let migrated = 0;
+      const examples: string[] = [];
 
-    // RAM safeguard on low-memory hosts (<= 5 GB total, e.g. RPi4)
-    const isLowRamHost = os.totalmem() <= 5 * 1024 ** 3;
-    if (isLowRamHost && os.freemem() < 180 * 1024 * 1024) {
-      await this.unloadOllamaModels();
-      if (os.freemem() < 140 * 1024 * 1024) {
-        console.warn("[AI Agent] Skipping background tick: free RAM critically low");
-        return;
+      for (const c of components) {
+        const rawVal = c.value !== null && c.value !== undefined ? String(c.value).trim() : "";
+        const rawUnit = c.unit !== null && c.unit !== undefined ? String(c.unit).trim() : "";
+        if (!rawVal && !rawUnit) continue;
+
+        const typeObj = typeof c.type === "object" && c.type ? c.type : null;
+        const tid = typeObj ? Number(typeObj.id) : Number(c.type);
+        const hintSiUnit =
+          (tid && this.state.categoryTargetSiUnits[tid]) ||
+          inferCategoryValueSpec(typeObj?.name, typeObj?.subcategory).siUnit;
+
+        const si = toSiValueAndUnit(rawVal || null, rawUnit || null, hintSiUnit);
+        const nextVal = si.value ?? null;
+        const nextUnit = nextVal ? si.unit ?? null : null;
+        const prevVal = rawVal || null;
+        const prevUnit = rawUnit || null;
+
+        if (nextVal !== prevVal || nextUnit !== prevUnit) {
+          await this.directusFetch(`/items/components/${c.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({ value: nextVal, unit: nextUnit }),
+          });
+          migrated++;
+          if (examples.length < 8) {
+            examples.push(
+              `#${c.id} ${c.name}: "${prevVal || ""}${prevUnit ? ` ${prevUnit}` : ""}" -> "${
+                nextVal || ""
+              }${nextUnit ? ` ${nextUnit}` : ""}"`
+            );
+          }
+        }
       }
+
+      this.state.lastSiMigrationAt = new Date().toISOString();
+      if (migrated > 0) {
+        this.ragCache = null;
+        this.pushDebugLog({
+          id: `dbg-si-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          task: `SI Base Unit Normalization (${migrated} updated)`,
+          model: "deterministic-si",
+          durationMs: 0,
+          prompt: `Scanned ${components.length} components for non-SI units (kΩ->Ω, nF/µF->F, µH->H, MHz->Hz, mA->A...)`,
+          rawResponse: examples.join("\n"),
+        });
+      } else {
+        this.saveState();
+      }
+
+      return { scanned: components.length, migrated };
+    } catch (err: any) {
+      console.warn("[AI Agent] SI migration warning:", err?.message || err);
+      return { scanned: 0, migrated: 0 };
+    } finally {
+      this.currentTask = null;
     }
+  }
 
-    const ollama = await getOllamaStatus();
-    if (!ollama.available || this.chatActive) return;
+  async runTick() {
+    if (!this.state.autoLoopEnabled || this.isBusy || this.tickRunning || this.chatActive) return;
 
-    // 1. Check if weekly cycle is due (every 7 days): reload categories + unguessed components + merge audit
-    const lastAuditMs = this.state.lastWeeklyAuditAt
-      ? new Date(this.state.lastWeeklyAuditAt).getTime()
-      : 0;
-    if (!lastAuditMs || Date.now() - lastAuditMs > SEVEN_DAYS_MS) {
-      if (lastAuditMs > 0) {
-        // Weekly refresh: re-evaluate categories & previously unguessable components
+    this.tickRunning = true;
+    try {
+      // Always normalize existing non-SI values in Directus first (pure Node math, 0 RAM load)
+      const lastSiMs = this.state.lastSiMigrationAt
+        ? new Date(this.state.lastSiMigrationAt).getTime()
+        : 0;
+      if (!lastSiMs || Date.now() - lastSiMs > 60 * 60 * 1000) {
+        await this.migrateExistingValuesToSi();
+      }
+
+      // RAM safeguard on low-memory hosts (<= 5 GB total, e.g. RPi4) using MemAvailable
+      const isLowRamHost = os.totalmem() <= 5 * 1024 ** 3;
+      if (isLowRamHost && getAvailableMemoryBytes() < 180 * 1024 * 1024) {
+        await this.unloadOllamaModels();
+        if (getAvailableMemoryBytes() < 130 * 1024 * 1024) {
+          console.warn("[AI Agent] Skipping background tick: MemAvailable critically low");
+          return;
+        }
+      }
+
+      const ollama = await getOllamaStatus();
+      if (!ollama.available || this.chatActive) return;
+
+      const lastAuditMs = this.state.lastWeeklyAuditAt
+        ? new Date(this.state.lastWeeklyAuditAt).getTime()
+        : 0;
+      const isWeeklyDue = !lastAuditMs || Date.now() - lastAuditMs > SEVEN_DAYS_MS;
+
+      if (isWeeklyDue && lastAuditMs > 0) {
+        // Weekly refresh: re-evaluate categories, merges & previously unguessable components
         this.state.lastValueCategoryAuditAt = null;
         this.state.classifiedCategoryIds = [];
         this.state.eligibleValueCategoryIds = [];
         this.state.categoryTargetMetrics = {};
+        this.state.categoryTargetSiUnits = {};
         this.state.proposals = this.state.proposals.filter(
-          (p) => !(p.type === "value_unit" && p.status === "dismissed" && p.proposedValue === null)
+          (p) => !(p.type === "value_unit" && p.status === "dismissed" && !p.proposedValue)
         );
         this.ragCache = null;
         this.saveState();
       }
-      await this.runCategoryMergeAudit(ollama.model);
-    }
 
-    // 2. Chain Stage 1 + Stage 2 back-to-back until all eligible unvalued components are processed, then pause
-    while (this.state.autoLoopEnabled && !this.chatActive && !this.isBusy) {
-      const processedOne = await this.analyzeNextUnvaluedComponent(ollama.model);
-      if (!processedOne) break;
-      await new Promise((r) => setTimeout(r, 250));
-    }
+      // STEP 1: Extract & classify Directus categories (which require a value + target metric & SI unit)
+      if (!this.chatActive && this.state.autoLoopEnabled) {
+        await this.runStage1CategoryClassification(ollama.model);
+      }
 
-    // Cycle finished & going to weekly sleep: free Ollama model RAM on low-RAM hosts
-    if (!this.chatActive && isLowRamHost) {
-      await this.unloadOllamaModels();
+      // STEP 2: Verify if subcategories can be merged (pair-by-pair weekly audit)
+      if (isWeeklyDue && !this.chatActive && this.state.autoLoopEnabled) {
+        await this.runCategoryMergeAudit(ollama.model);
+      }
+
+      // STEP 3: Extract missing values & SI units for all eligible unvalued components
+      const failedInSessionIds = new Set<number>();
+      while (this.state.autoLoopEnabled && !this.chatActive) {
+        const processedOne = await this.analyzeNextUnvaluedComponent(
+          ollama.model,
+          failedInSessionIds
+        );
+        if (!processedOne) break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+
+      // Cycle finished & going to weekly sleep: free Ollama model RAM on low-RAM hosts
+      if (!this.chatActive && isLowRamHost) {
+        await this.unloadOllamaModels();
+      }
+    } finally {
+      this.tickRunning = false;
+    }
+  }
+
+  private async runStage1CategoryClassification(model: string): Promise<number[]> {
+    if (this.isBusy || this.chatActive) return this.state.eligibleValueCategoryIds;
+    this.isBusy = true;
+    const bgController = new AbortController();
+    this.activeBgAbort = bgController;
+    try {
+      return await this.ensureEligibleValueCategories(model, bgController.signal);
+    } catch (err: any) {
+      if (err?.name !== "AbortError" && !bgController.signal.aborted) {
+        console.warn("[AI Agent] Stage 1 classification error:", err?.message || err);
+      }
+      return this.state.eligibleValueCategoryIds;
+    } finally {
+      this.liveDebugStream = null;
+      if (this.activeBgAbort === bgController) this.activeBgAbort = null;
+      this.isBusy = false;
+      this.currentTask = null;
     }
   }
 
   /**
-   * Stage 1: Ask Qwen which Directus categories actually use a single scalar electrical value+unit
-   * (e.g. Resistors, Zener Diodes, Capacitors, Inductors, Crystals, Fuses),
-   * and exclude part-number-only categories (e.g. Transistors, MCUs, ICs, Connectors, Sensors).
+   * Stage 1: Ask Qwen which Directus categories use a single scalar electrical value+unit,
+   * and determine the exact requested measurement & SI base unit (Ω, F, H, V, A, W, Hz).
    */
   private async ensureEligibleValueCategories(
     model: string,
     signal: AbortSignal
   ): Promise<number[]> {
-    const typesResp = await this.directusFetch(
-      "/items/components_types?fields=id,name,subcategory&limit=-1"
-    );
+    const [typesResp, compsResp] = await Promise.all([
+      this.directusFetch("/items/components_types?fields=id,name,subcategory&limit=-1"),
+      this.directusFetch("/items/components?fields=id,name,type&limit=-1"),
+    ]);
     const types: any[] = typesResp?.data || [];
+    const comps: any[] = compsResp?.data || [];
     if (types.length === 0) return [];
+
+    const samplesByType = new Map<number, string[]>();
+    for (const c of comps) {
+      const tid = typeof c.type === "object" && c.type ? Number(c.type.id) : Number(c.type);
+      if (!tid || !c.name) continue;
+      const arr = samplesByType.get(tid) || [];
+      if (arr.length < 3) {
+        arr.push(String(c.name));
+        samplesByType.set(tid, arr);
+      }
+    }
 
     const allIds = types.map((t) => Number(t.id));
     const classifiedSet = new Set(this.state.classifiedCategoryIds);
@@ -401,42 +634,45 @@ class LocalAiAgent {
       return this.state.eligibleValueCategoryIds;
     }
 
-    this.currentTask = "Stage 1: Classifying Directus categories one by one...";
+    this.currentTask = "Stage 1: Classifying Directus categories & SI measurements...";
     const nextMetrics: Record<number, string> = { ...this.state.categoryTargetMetrics };
-    const inferMetricForType = (t: any): string => {
-      const txt = `${t?.name || ""} ${t?.subcategory || ""}`.toLowerCase();
-      if (/resistor|potentiometer|trimmer|résist/.test(txt)) return "resistance (Ω/kΩ/MΩ)";
-      if (/capacitor|condensat|mlcc/.test(txt)) return "capacitance (pF/nF/µF)";
-      if (/inductor|choke|coil|bobine|inductance/.test(txt)) return "inductance (nH/µH/mH)";
-      if (/crystal|resonator|oscillator|quartz/.test(txt)) return "frequency (Hz/kHz/MHz)";
-      if (/zener/.test(txt)) return "zener voltage (V)";
-      if (/regulator|ldo|buck|boost/.test(txt)) return "output voltage (V)";
-      if (/led/.test(txt)) return "forward voltage (V)";
-      return "nominal value";
-    };
+    const nextSiUnits: Record<number, SiBaseUnit> = { ...this.state.categoryTargetSiUnits };
 
-    // Only classify categories not yet classified (or all if >7 days old)
     const pendingTypes = isFresh
       ? types.filter((t) => !classifiedSet.has(Number(t.id)))
       : types;
 
     if (!isFresh) {
-      // Fresh weekly pass: clear old map
       for (const k of Object.keys(nextMetrics)) delete nextMetrics[Number(k)];
+      for (const k of Object.keys(nextSiUnits)) delete nextSiUnits[Number(k)];
       classifiedSet.clear();
     }
 
     try {
       for (let i = 0; i < pendingTypes.length; i++) {
+        if (signal.aborted) throw new DOMException("Aborted", "AbortError");
         const t = pendingTypes[i];
         const tid = Number(t.id);
         const catLabel = `${t.name}${t.subcategory ? ` > ${t.subcategory}` : ""}`;
+        const samples = samplesByType.get(tid) || [];
+        const heuristic = inferCategoryValueSpec(t.name, t.subcategory);
 
-        const systemRule = `Classify one electronics category. Return ONLY JSON: {"eligible": boolean, "metric": string or null}.
-eligible=true ONLY for: Resistors/Potentiometers (Ω), Capacitors (F), Inductors (H), Crystals/Resonators (Hz), Zener Diodes (V), Voltage Regulators/LDOs (Linear, Buck, Boost -> V), LEDs (Vf).
-eligible=false for: Microcontrollers/MCUs, Logic/Op-Amp/Driver/Other ICs, Transistors, MOSFETs, Standard/Schottky/Rectifier Diodes, Modules, Sensors, Connectors, Switches, Motors, Displays, Mechanical parts.`;
+        const systemRule = `Classify one electronics inventory category. Return ONLY JSON:
+{"eligible": boolean, "metric": string or null, "siUnit": "Ω" | "F" | "H" | "V" | "A" | "W" | "Hz" | null}
+- eligible=true ONLY for categories defined by a primary scalar measurement:
+  * Resistors / Potentiometers / Thermistors / Ferrite Beads -> metric "resistance", siUnit "Ω"
+  * Capacitors / MLCC / Electrolytic / Supercapacitors -> metric "capacitance", siUnit "F"
+  * Inductors / Chokes / Coils -> metric "inductance", siUnit "H"
+  * Crystals / Resonators / Oscillators -> metric "frequency", siUnit "Hz"
+  * Zener Diodes -> metric "zener voltage", siUnit "V"
+  * Voltage Regulators / LDOs / Buck / Boost / Voltage References -> metric "output voltage", siUnit "V"
+  * Fuses / Polyfuses -> metric "rated current", siUnit "A"
+  * Discrete LEDs -> metric "forward voltage", siUnit "V"
+- eligible=false for: MCUs, Logic/Op-Amp/Driver/Interface/Memory ICs, Transistors, MOSFETs, Standard/Schottky/Rectifier/TVS Diodes, Modules, Sensors, Connectors, Switches, Relays, Motors, Displays, Enclosures, Mechanical parts.`;
 
-        const userMsg = `Category: "${catLabel}"`;
+        const userMsg = `Category: "${catLabel}"${
+          samples.length > 0 ? `\nSample parts: ${samples.join(", ")}` : ""
+        }`;
         const fullPromptForLog = `${systemRule}\n\n${userMsg}`;
 
         const started = Date.now();
@@ -458,7 +694,13 @@ eligible=false for: Microcontrollers/MCUs, Logic/Op-Amp/Driver/Other ICs, Transi
               stream: true,
               format: "json",
               keep_alive: "30m",
-              options: { temperature: 0.05, num_ctx: 512, num_thread: 4, num_batch: 256, num_predict: 50 },
+              options: {
+                temperature: 0.05,
+                num_ctx: 768,
+                num_thread: 4,
+                num_batch: 256,
+                num_predict: 64,
+              },
               messages: [
                 { role: "system", content: systemRule },
                 { role: "user", content: userMsg },
@@ -499,25 +741,45 @@ eligible=false for: Microcontrollers/MCUs, Logic/Op-Amp/Driver/Other ICs, Transi
 
           let isEligible = false;
           let metric: string | null = null;
+          let parsedSiUnit: SiBaseUnit | null = null;
+
           try {
             const parsed = JSON.parse(raw || "{}");
-            isEligible = parsed.eligible === true || String(parsed.eligible).toLowerCase() === "true";
-            if (typeof parsed.metric === "string" && parsed.metric.trim() && parsed.metric.trim().toLowerCase() !== "null") {
+            isEligible =
+              parsed.eligible === true || String(parsed.eligible).toLowerCase() === "true";
+            if (
+              typeof parsed.metric === "string" &&
+              parsed.metric.trim() &&
+              parsed.metric.trim().toLowerCase() !== "null"
+            ) {
               metric = parsed.metric.trim().slice(0, 48);
             }
+            parsedSiUnit = parseSiUnitToken(parsed.siUnit);
           } catch {
             isEligible = /"eligible"\s*:\s*true/i.test(raw);
           }
 
+          // Deterministic electronics safeguard: clear passive/regulator categories are never missed
+          if (heuristic.eligible && heuristic.siUnit) {
+            isEligible = true;
+            metric = heuristic.metric || metric;
+            parsedSiUnit = heuristic.siUnit;
+          }
+
           if (isEligible) {
-            nextMetrics[tid] = metric || inferMetricForType(t);
+            const finalSiUnit = parsedSiUnit || heuristic.siUnit || "Ω";
+            const finalMetric = metric || heuristic.metric || "nominal value";
+            nextMetrics[tid] = `${finalMetric} (SI: ${finalSiUnit})`;
+            nextSiUnits[tid] = finalSiUnit;
           } else {
             delete nextMetrics[tid];
+            delete nextSiUnits[tid];
           }
 
           classifiedSet.add(tid);
           const eligibleIdsNow = Object.keys(nextMetrics).map(Number);
           this.state.categoryTargetMetrics = nextMetrics;
+          this.state.categoryTargetSiUnits = nextSiUnits;
           this.state.eligibleValueCategoryIds = eligibleIdsNow;
           this.state.classifiedCategoryIds = Array.from(classifiedSet);
           if (classifiedSet.size >= allIds.length) {
@@ -528,7 +790,9 @@ eligible=false for: Microcontrollers/MCUs, Logic/Op-Amp/Driver/Other ICs, Transi
           this.pushDebugLog({
             id: `dbg-${Date.now()}-${tid}`,
             timestamp: new Date().toISOString(),
-            task: `Stage 1: "${catLabel}" -> ${isEligible ? "ELIGIBLE" : "EXCLUDED"}`,
+            task: `Stage 1: "${catLabel}" -> ${
+              isEligible ? `ELIGIBLE (${nextMetrics[tid]})` : "EXCLUDED"
+            }`,
             model,
             durationMs: Date.now() - started,
             prompt: fullPromptForLog,
@@ -538,7 +802,15 @@ eligible=false for: Microcontrollers/MCUs, Logic/Op-Amp/Driver/Other ICs, Transi
           if (catErr?.name === "AbortError" || signal.aborted) {
             throw catErr;
           }
+          // Fallback to deterministic heuristic if Ollama fails on one category
+          if (heuristic.eligible && heuristic.siUnit) {
+            nextMetrics[tid] = `${heuristic.metric} (SI: ${heuristic.siUnit})`;
+            nextSiUnits[tid] = heuristic.siUnit;
+          }
           classifiedSet.add(tid);
+          this.state.categoryTargetMetrics = nextMetrics;
+          this.state.categoryTargetSiUnits = nextSiUnits;
+          this.state.eligibleValueCategoryIds = Object.keys(nextMetrics).map(Number);
           this.state.classifiedCategoryIds = Array.from(classifiedSet);
           this.pushDebugLog({
             id: `dbg-${Date.now()}-${tid}`,
@@ -569,14 +841,23 @@ eligible=false for: Microcontrollers/MCUs, Logic/Op-Amp/Driver/Other ICs, Transi
     this.state.classifiedCategoryIds = [];
     this.state.eligibleValueCategoryIds = [];
     this.state.categoryTargetMetrics = {};
+    this.state.categoryTargetSiUnits = {};
     this.ragCache = null;
     this.saveState();
+
     const ollama = await getOllamaStatus();
     if (!ollama.available) throw new Error("Ollama unavailable");
-    await this.analyzeNextUnvaluedComponent(ollama.model || DEFAULT_OLLAMA_MODEL);
+
+    // Kick off the full background tick asynchronously so Stage 1 + Stage 2 run completely without HTTP timeout
+    setTimeout(() => {
+      this.runTick().catch((e) => console.warn("[AI Agent] Reclassify chain error:", e));
+    }, 50);
   }
 
-  async analyzeNextUnvaluedComponent(model: string): Promise<boolean> {
+  async analyzeNextUnvaluedComponent(
+    model: string,
+    failedInSessionIds?: Set<number>
+  ): Promise<boolean> {
     if (this.isBusy || this.chatActive) return false;
     this.isBusy = true;
     this.currentTask = "Scanning for components missing value/unit...";
@@ -584,7 +865,6 @@ eligible=false for: Microcontrollers/MCUs, Logic/Op-Amp/Driver/Other ICs, Transi
     this.activeBgAbort = bgController;
 
     try {
-      // Stage 1: Determine eligible categories dynamically via Qwen
       const eligibleCategoryIds = await this.ensureEligibleValueCategories(
         model,
         bgController.signal
@@ -623,18 +903,25 @@ eligible=false for: Microcontrollers/MCUs, Logic/Op-Amp/Driver/Other ICs, Transi
 
       const handledCompIds = new Set(
         this.state.proposals
-          .filter((p) => p.type === "value_unit" && p.componentId)
-          .map((p) => p.componentId!)
+          .filter(
+            (p) =>
+              p.type === "value_unit" &&
+              p.componentId &&
+              !(p.status === "dismissed" && p.reason?.includes("Stage-1"))
+          )
+          .map((p) => Number(p.componentId!))
       );
 
-      // Stage 2: Pick next unvalued component strictly within Qwen-approved categories
+      // Pick next unvalued component strictly within eligible categories
       const candidate = components.find((c) => {
+        const cid = Number(c.id);
         const tid = typeof c.type === "object" && c.type ? c.type.id : c.type;
         return (
           tid &&
           eligibleSet.has(Number(tid)) &&
           (!c.value || String(c.value).trim() === "") &&
-          !handledCompIds.has(Number(c.id))
+          !handledCompIds.has(cid) &&
+          !failedInSessionIds?.has(cid)
         );
       });
 
@@ -647,17 +934,31 @@ eligible=false for: Microcontrollers/MCUs, Logic/Op-Amp/Driver/Other ICs, Transi
         typeof candidate.type === "object" && candidate.type
           ? Number(candidate.type.id)
           : Number(candidate.type);
-      const targetMetric = this.state.categoryTargetMetrics[candidateTid] || null;
+      const inferred = inferCategoryValueSpec(
+        candidate.type?.name,
+        candidate.type?.subcategory
+      );
+      const targetMetric =
+        this.state.categoryTargetMetrics[candidateTid] || inferred.metric || null;
+      const targetSiUnit =
+        this.state.categoryTargetSiUnits[candidateTid] || inferred.siUnit || null;
 
-      this.currentTask = `Analyzing #${candidate.id} (${candidate.name}) with ${model}`;
+      this.currentTask = `Stage 3: Extracting ${targetMetric || "SI value"} for #${candidate.id} (${candidate.name})`;
       const started = Date.now();
-      const promptSummary = `Target: ${targetMetric || "auto"}\nTitle: ${candidate.name}\nCategory: ${candidate.type?.name || ""}\nPackage: ${candidate.package?.name || ""}\nDescription: ${String(candidate.description || "").slice(0, 300)}`;
+      const promptSummary = `Target: ${targetMetric || "auto"}${
+        targetSiUnit ? ` [SI: ${targetSiUnit}]` : ""
+      }\nTitle: ${candidate.name}\nCategory: ${candidate.type?.name || ""}${
+        candidate.type?.subcategory ? ` > ${candidate.type.subcategory}` : ""
+      }\nPackage: ${candidate.package?.name || ""}\nDescription: ${String(
+        candidate.description || ""
+      ).slice(0, 320)}`;
+
       this.liveDebugStream = {
-        task: `Stage 2: Extracting ${targetMetric || "value"} for #${candidate.id} (${candidate.name})`,
+        task: `Stage 3: Extracting ${targetMetric || "value"} for #${candidate.id} (${candidate.name})`,
         model,
         startedAt: started,
         prompt: promptSummary,
-        partialResponse: "Waiting for Qwen JSON response...",
+        partialResponse: "",
       };
 
       try {
@@ -666,44 +967,62 @@ eligible=false for: Microcontrollers/MCUs, Logic/Op-Amp/Driver/Other ICs, Transi
             name: candidate.name,
             description: candidate.description,
             category: candidate.type?.name || "",
+            subcategory: candidate.type?.subcategory || "",
             packageName: candidate.package?.name || "",
             targetMetric,
+            targetSiUnit,
           },
           model,
-          bgController.signal
+          bgController.signal,
+          (partial) => {
+            if (this.liveDebugStream) {
+              this.liveDebugStream.partialResponse = partial;
+            }
+          }
         );
         this.liveDebugStream = null;
 
-        const cleanSplit = splitValueAndUnit(result.value, result.unit);
-        result.value = cleanSplit.value;
-        result.unit = cleanSplit.unit;
+        const si = toSiValueAndUnit(result.value, result.unit, targetSiUnit);
+        result.value = si.value;
+        result.unit = si.unit;
 
         this.pushDebugLog({
-          id: `dbg-${Date.now()}`,
+          id: `dbg-${Date.now()}-${candidate.id}`,
           timestamp: new Date().toISOString(),
-          task: `Value extraction #${candidate.id} (${candidate.name})`,
+          task: `Stage 3 Value #${candidate.id} (${candidate.name}) -> ${
+            result.value ? `${result.value} ${result.unit || ""} (${formatSiValue(result.value, result.unit)})` : "NONE"
+          }`,
           model: result.model,
           durationMs: Date.now() - started,
-          prompt: promptSummary,
-          rawResponse: JSON.stringify(result),
+          prompt: result.prompt || promptSummary,
+          rawResponse: result.rawResponse || JSON.stringify(result),
         });
 
-        // Only add pending proposal if Qwen actually found a value, or mark dismissed if none needed
+        // Remove any stale Stage-1-dismissed entry for this component before inserting fresh proposal
+        this.state.proposals = this.state.proposals.filter(
+          (p) =>
+            !(
+              p.type === "value_unit" &&
+              Number(p.componentId) === Number(candidate.id) &&
+              p.status === "dismissed"
+            )
+        );
+
         if (result.value) {
+          const pretty = formatSiValue(result.value, result.unit);
           this.state.proposals.unshift({
             id: `val-${candidate.id}-${Date.now()}`,
             type: "value_unit",
             status: "pending",
             createdAt: new Date().toISOString(),
             confidence: result.confidence,
-            reason: result.reason,
+            reason: `${pretty} (SI: ${result.value}${result.unit ? ` ${result.unit}` : ""}) — ${result.reason}`,
             componentId: Number(candidate.id),
             componentName: candidate.name,
             proposedValue: result.value,
             proposedUnit: result.unit,
           });
         } else {
-          // Record as auto-dismissed (no scalar value needed) so we don't re-scan endlessly
           this.state.proposals.unshift({
             id: `val-${candidate.id}-${Date.now()}`,
             type: "value_unit",
@@ -711,7 +1030,7 @@ eligible=false for: Microcontrollers/MCUs, Logic/Op-Amp/Driver/Other ICs, Transi
             createdAt: new Date().toISOString(),
             resolvedAt: new Date().toISOString(),
             confidence: result.confidence,
-            reason: result.reason || "No scalar value needed",
+            reason: result.reason || "Target value not found in specs",
             componentId: Number(candidate.id),
             componentName: candidate.name,
             proposedValue: null,
@@ -721,24 +1040,26 @@ eligible=false for: Microcontrollers/MCUs, Logic/Op-Amp/Driver/Other ICs, Transi
         this.saveState();
         return true;
       } catch (err: any) {
-        if (err?.name === "AbortError" || bgController.signal.aborted) {
-          // Preempted by chat — do not record as error or dismissed so it retries later
+        // ONLY stop the whole loop if Chat explicitly preempted bgController!
+        if (bgController.signal.aborted && !err?.isTimeout) {
           return false;
         }
+        // Single-component timeout or parse error: skip this item for this session and continue!
+        failedInSessionIds?.add(Number(candidate.id));
         this.pushDebugLog({
-          id: `dbg-${Date.now()}`,
+          id: `dbg-${Date.now()}-${candidate.id}`,
           timestamp: new Date().toISOString(),
-          task: `Value extraction #${candidate.id} (${candidate.name})`,
+          task: `Stage 3 Value #${candidate.id} (${candidate.name})`,
           model,
           durationMs: Date.now() - started,
           prompt: promptSummary,
           rawResponse: "",
-          error: err.message,
+          error: err?.message || "Extraction error",
         });
         return true;
       }
     } catch (err: any) {
-      if (err?.name === "AbortError" || bgController.signal.aborted) {
+      if (bgController.signal.aborted) {
         return false;
       }
       console.warn("[AI Agent] analyzeNextUnvaluedComponent error:", err?.message || err);
@@ -751,15 +1072,27 @@ eligible=false for: Microcontrollers/MCUs, Logic/Op-Amp/Driver/Other ICs, Transi
     }
   }
 
+  /**
+   * Normalizes synonyms before checking truly mutually-exclusive device families.
+   * Note: "ceramic" and "mlcc" are synonyms (both -> "ceramic_mlcc"), and "ldo" and "linear"
+   * are compatible linear regulators, so they are NOT marked conflicting!
+   */
   private hasConflictingSubtypeKeywords(textA: string, textB: string): boolean {
-    const a = textA.toLowerCase();
-    const b = textB.toLowerCase();
+    const normalizeSynonyms = (s: string) =>
+      s
+        .toLowerCase()
+        .replace(/\bmlcc\b/g, "ceramic")
+        .replace(/\b(polypropylene|polyester|mylar)\b/g, "film");
+
+    const a = normalizeSynonyms(textA);
+    const b = normalizeSynonyms(textB);
+
     const exclusiveGroups = [
-      ["schottky", "zener", "tvs", "esd", "rectifier", "bridge", "switching", "photodiode", "varactor", "laser", "triac", "scr", "thyristor"],
-      ["npn", "pnp", "nmos", "pmos", "mosfet", "jfet", "igbt", "darlington"],
-      ["ceramic", "mlcc", "electrolytic", "tantalum", "film", "polypropylene", "polyester", "supercapacitor", "mica"],
-      ["0201", "0402", "0603", "0805", "1206", "1210", "2512", "sot-23", "sot23", "to-220", "to-92", "qfn", "lqfp", "soic", "dip", "tssop"],
-      ["buck", "boost", "ldo", "linear"],
+      ["schottky", "zener", "tvs", "esd", "bridge", "photodiode", "varactor", "laser", "triac", "scr", "thyristor"],
+      ["npn", "pnp", "nmos", "pmos", "jfet", "igbt", "darlington"],
+      ["ceramic", "electrolytic", "tantalum", "film", "supercapacitor", "mica"],
+      ["0201", "0402", "0603", "0805", "1206", "1210", "2512", "sot-23", "to-220", "to-92", "qfn", "lqfp", "soic", "dip", "tssop"],
+      ["buck", "boost", "linear"],
       ["red", "green", "blue", "white", "yellow", "amber", "rgb", "ir", "uv"],
     ];
 
@@ -774,6 +1107,23 @@ eligible=false for: Microcontrollers/MCUs, Logic/Op-Amp/Driver/Other ICs, Transi
     return false;
   }
 
+  private normalizeParentCategoryFamily(rawName: string): string {
+    const s = rawName.toLowerCase().trim();
+    if (/resistor|résist/.test(s)) return "resistor";
+    if (/capacitor|condensat|mlcc/.test(s)) return "capacitor";
+    if (/inductor|choke|coil|bobine/.test(s)) return "inductor";
+    if (/regulator|ldo/.test(s)) return "regulator";
+    if (/crystal|resonator|oscillator|quartz/.test(s)) return "crystal";
+    if (/diode/.test(s) && !/led|light/.test(s)) return "diode";
+    if (/transistor|mosfet|bjt/.test(s)) return "transistor";
+    if (/connector|header|terminal|socket/.test(s)) return "connector";
+    return s.replace(/[^a-z0-9]/g, "").replace(/ies$/, "y").replace(/s$/, "");
+  }
+
+  /**
+   * Stage 2: Pair-by-pair subcategory merge verification using Qwen.
+   * Comparing 2 subcategories at a time with binary JSON is fast and highly accurate on 1.5B models.
+   */
   async runCategoryMergeAudit(forcedModel?: string) {
     if (this.isBusy || this.chatActive) return;
     const ollama = await getOllamaStatus();
@@ -781,7 +1131,7 @@ eligible=false for: Microcontrollers/MCUs, Logic/Op-Amp/Driver/Other ICs, Transi
     const model = forcedModel || ollama.model || DEFAULT_OLLAMA_MODEL;
 
     this.isBusy = true;
-    this.currentTask = "Running weekly subcategory merge audit by parent category...";
+    this.currentTask = "Stage 2: Checking subcategory pairs for possible merges...";
     const bgController = new AbortController();
     this.activeBgAbort = bgController;
     let wasAborted = false;
@@ -811,12 +1161,12 @@ eligible=false for: Microcontrollers/MCUs, Logic/Op-Amp/Driver/Other ICs, Transi
         }
       });
 
-      // Group all records by normalized Parent Category (e.g. "Resistor" / "Resistors")
+      // Group categories by normalized family
       const groupsByParent = new Map<string, { title: string; items: any[] }>();
       for (const t of types) {
         const rawName = String(t.name || "").trim();
         if (!rawName) continue;
-        const normKey = rawName.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/s$/, "");
+        const normKey = this.normalizeParentCategoryFamily(rawName);
         const existing = groupsByParent.get(normKey);
         if (existing) {
           existing.items.push(t);
@@ -828,50 +1178,78 @@ eligible=false for: Microcontrollers/MCUs, Logic/Op-Amp/Driver/Other ICs, Transi
       const existingMergeKeys = new Set(
         this.state.proposals
           .filter((p) => p.type === "category_merge")
-          .map((p) => [p.sourceCategoryId, p.targetCategoryId].sort().join("-"))
+          .map((p) => [p.sourceCategoryId, p.targetCategoryId].sort((a, b) => Number(a) - Number(b)).join("-"))
       );
 
+      // Build candidate pairs across all multi-subcategory families
+      const candidatePairs: { groupTitle: string; a: any; b: any }[] = [];
       for (const group of groupsByParent.values()) {
         if (group.items.length < 2) continue;
+        // Sort largest component count first so `a` is naturally the larger keeper
+        const sorted = [...group.items].sort(
+          (x, y) => (countByType.get(Number(y.id)) || 0) - (countByType.get(Number(x.id)) || 0)
+        );
+        for (let i = 0; i < sorted.length; i++) {
+          for (let j = i + 1; j < sorted.length; j++) {
+            const a = sorted[i];
+            const b = sorted[j];
+            const idA = Number(a.id);
+            const idB = Number(b.id);
+            const subA = String(a.subcategory || "").trim();
+            const subB = String(b.subcategory || "").trim();
+
+            // Never merge a (NO SUBCATEGORY) root record with a specific subcategory
+            if ((subA && !subB) || (!subA && subB)) continue;
+
+            if (this.hasConflictingSubtypeKeywords(`${a.name || ""} ${subA}`, `${b.name || ""} ${subB}`)) {
+              continue;
+            }
+
+            const pairKey = [idA, idB].sort((x, y) => x - y).join("-");
+            if (existingMergeKeys.has(pairKey)) continue;
+
+            candidatePairs.push({ groupTitle: group.title, a, b });
+          }
+        }
+      }
+
+      for (let idx = 0; idx < candidatePairs.length; idx++) {
         if (bgController.signal.aborted) {
           wasAborted = true;
           break;
         }
 
-        const itemById = new Map<number, any>(group.items.map((t) => [Number(t.id), t]));
-        const subLines = group.items
-          .map((t) => {
-            const tid = Number(t.id);
-            const cnt = countByType.get(tid) || 0;
-            const samples = samplesByType.get(tid) || [];
-            const subLabel = t.subcategory ? `"${t.subcategory}"` : "(NO SUBCATEGORY)";
-            return `- ID ${tid}: ${t.name} > ${subLabel} (${cnt} parts${samples.length ? `: ${samples.join(", ")}` : ""})`;
-          })
-          .join("\n");
+        const { groupTitle, a, b } = candidatePairs[idx];
+        const idA = Number(a.id);
+        const idB = Number(b.id);
+        const pairKey = [idA, idB].sort((x, y) => x - y).join("-");
+        if (existingMergeKeys.has(pairKey)) continue;
 
-        const prompt = `Task: Group subcategories under "${group.title}" that should be merged together for clean electronics storage.
+        const cntA = countByType.get(idA) || 0;
+        const cntB = countByType.get(idB) || 0;
+        const samplesA = samplesByType.get(idA) || [];
+        const samplesB = samplesByType.get(idB) || [];
+        const labelA = `${a.name} > ${a.subcategory ? `"${a.subcategory}"` : "(NO SUBCATEGORY)"}`;
+        const labelB = `${b.name} > ${b.subcategory ? `"${b.subcategory}"` : "(NO SUBCATEGORY)"}`;
 
-MERGE RULES:
-- Merge subcategories that belong to the same mounting/packaging family or redundant naming:
-  * e.g. SMD/CMS resistors ("Chip Resistor Surface Mount", "Thick Film", "Current Sense" with SMD parts) -> merge together into the main Surface Mount / Chip Resistor ID.
-  * e.g. Through-hole/leaded variants ("Through-Hole", "Metal Oxide Film", "Carbon Film") -> merge if appropriate.
-  * Also merge duplicate/plural entries that both have (NO SUBCATEGORY).
-- DO NOT merge a (NO SUBCATEGORY) parent with a specific subcategory.
-- DO NOT merge fundamentally different active device types (e.g. "Zener" vs "Schottky" diodes, "NPN" vs "PNP" transistors, "Ceramic" vs "Electrolytic" capacitors).
-- Pick the largest/clearest subcategory ID as targetId, and list the redundant IDs to merge into it in sourceIds.
+        const systemRule = `Decide if two electronics inventory subcategories are redundant duplicates that should be merged into one.
+Return ONLY valid JSON: {"merge": boolean, "keepId": number, "confidence": number, "reason": "short explanation"}
+MERGE=true when:
+- Both represent the same component subtype with redundant/synonym naming (e.g. "Chip Resistor Surface Mount" & "SMD Resistors", "Ceramic Capacitors" & "MLCC", "LDO" & "Linear Voltage Regulators", or exact/plural duplicates).
+MERGE=false when:
+- They represent distinct electrical or physical subtypes worth keeping separate (e.g. SMD vs Through-Hole, Ceramic vs Electrolytic, Zener vs Schottky, Buck vs Boost, Male vs Female headers, Audio vs Power connectors).`;
 
-Subcategories under "${group.title}":
-${subLines}
+        const userMsg = `Family: "${groupTitle}"
+Option A (ID ${idA}, ${cntA} parts): ${labelA}${samplesA.length ? ` | Examples: ${samplesA.join(", ")}` : ""}
+Option B (ID ${idB}, ${cntB} parts): ${labelB}${samplesB.length ? ` | Examples: ${samplesB.join(", ")}` : ""}`;
 
-Output ONLY valid JSON, no text:
-{"merges": [{"sourceIds": [], "targetId": 0, "confidence": 90, "reason": "short reason"}]}`;
-
+        const fullPrompt = `${systemRule}\n\n${userMsg}`;
         const started = Date.now();
         this.liveDebugStream = {
-          task: `Category Merge Audit: "${group.title}" (${group.items.length} subcategories)`,
+          task: `Stage 2 Merge Check (${idx + 1}/${candidatePairs.length}): #${idA} vs #${idB}`,
           model,
           startedAt: started,
-          prompt,
+          prompt: fullPrompt,
           partialResponse: "",
         };
 
@@ -885,13 +1263,22 @@ Output ONLY valid JSON, no text:
               stream: true,
               format: "json",
               keep_alive: "30m",
-              options: { temperature: 0.1, num_ctx: 1536, num_thread: 4, num_predict: 320 },
-              messages: [{ role: "user", content: prompt }],
+              options: {
+                temperature: 0.05,
+                num_ctx: 768,
+                num_thread: 4,
+                num_batch: 256,
+                num_predict: 96,
+              },
+              messages: [
+                { role: "system", content: systemRule },
+                { role: "user", content: userMsg },
+              ],
             }),
           });
 
           if (!res.ok || !res.body) {
-            throw new Error(`Ollama merge audit error ${res.status}`);
+            throw new Error(`Ollama merge check error ${res.status}`);
           }
 
           const reader = res.body.getReader();
@@ -925,64 +1312,65 @@ Output ONLY valid JSON, no text:
           try {
             parsed = JSON.parse(raw || "{}");
           } catch {
-            parsed = { merges: [] };
+            const m = raw.match(/\{[\s\S]*\}/);
+            if (m) {
+              try {
+                parsed = JSON.parse(m[0]);
+              } catch {
+                parsed = {};
+              }
+            }
           }
 
+          const shouldMerge =
+            parsed.merge === true || String(parsed.merge).toLowerCase() === "true";
+          const confidence = Math.max(
+            0,
+            Math.min(100, Math.round(Number(parsed.confidence) || 85))
+          );
+
           this.pushDebugLog({
-            id: `dbg-${Date.now()}`,
+            id: `dbg-merge-${Date.now()}-${idA}-${idB}`,
             timestamp: new Date().toISOString(),
-            task: `Category merge group: "${group.title}"`,
+            task: `Stage 2 Merge: "${labelA}" vs "${labelB}" -> ${shouldMerge ? "MERGE" : "KEEP SEPARATE"}`,
             model,
             durationMs: Date.now() - started,
-            prompt,
+            prompt: fullPrompt,
             rawResponse: raw,
           });
 
-          const merges = Array.isArray(parsed.merges) ? parsed.merges : [];
-          for (const m of merges) {
-            const targetId = Number(m?.targetId);
-            const target = itemById.get(targetId);
-            if (!target) continue;
+          if (shouldMerge && confidence >= 70) {
+            const requestedKeep = Number(
+              String(parsed.keepId ?? "").replace(/[^0-9]/g, "")
+            );
+            const target = requestedKeep === idB ? b : a;
+            const source = target === b ? a : b;
+            const targetId = Number(target.id);
+            const srcId = Number(source.id);
 
-            const srcIds: number[] = Array.isArray(m?.sourceIds) ? m.sourceIds.map(Number) : [];
-            const confidence = Math.max(0, Math.min(100, Math.round(Number(m?.confidence) || 85)));
-            const reason = String(m?.reason || "Similar subcategories in same family");
-
-            for (const srcId of srcIds) {
-              if (!srcId || srcId === targetId) continue;
-              const source = itemById.get(srcId);
-              if (!source) continue;
-
-              const subA = (source.subcategory || "").trim();
-              const subB = (target.subcategory || "").trim();
-              if ((subA && !subB) || (!subA && subB)) continue;
-              if (this.hasConflictingSubtypeKeywords(`${source.name || ""} ${subA}`, `${target.name || ""} ${subB}`)) {
-                continue;
-              }
-
-              const pairKey = [srcId, targetId].sort().join("-");
-              if (existingMergeKeys.has(pairKey)) continue;
-              existingMergeKeys.add(pairKey);
-
-              this.state.proposals.unshift({
-                id: `merge-${srcId}-${targetId}-${Date.now()}`,
-                type: "category_merge",
-                status: "pending",
-                createdAt: new Date().toISOString(),
-                confidence,
-                reason,
-                sourceCategoryId: srcId,
-                sourceCategoryName: source.name,
-                sourceSubcategory: subA,
-                targetCategoryId: targetId,
-                targetCategoryName: target.name,
-                targetSubcategory: subB,
-                affectedCount: countByType.get(srcId) || 0,
-                targetCount: countByType.get(targetId) || 0,
-                sourceSamples: samplesByType.get(srcId) || [],
-                targetSamples: samplesByType.get(targetId) || [],
-              });
-            }
+            existingMergeKeys.add(pairKey);
+            this.state.proposals.unshift({
+              id: `merge-${srcId}-${targetId}-${Date.now()}`,
+              type: "category_merge",
+              status: "pending",
+              createdAt: new Date().toISOString(),
+              confidence,
+              reason: String(parsed.reason || "Redundant subcategories in same family").slice(
+                0,
+                160
+              ),
+              sourceCategoryId: srcId,
+              sourceCategoryName: source.name,
+              sourceSubcategory: String(source.subcategory || "").trim(),
+              targetCategoryId: targetId,
+              targetCategoryName: target.name,
+              targetSubcategory: String(target.subcategory || "").trim(),
+              affectedCount: countByType.get(srcId) || 0,
+              targetCount: countByType.get(targetId) || 0,
+              sourceSamples: samplesByType.get(srcId) || [],
+              targetSamples: samplesByType.get(targetId) || [],
+            });
+            this.saveState();
           }
         } catch (err: any) {
           if (err?.name === "AbortError" || bgController.signal.aborted) {
@@ -990,14 +1378,14 @@ Output ONLY valid JSON, no text:
             break;
           }
           this.pushDebugLog({
-            id: `dbg-${Date.now()}`,
+            id: `dbg-merge-${Date.now()}-${idA}-${idB}`,
             timestamp: new Date().toISOString(),
-            task: `Category merge group: "${group.title}"`,
+            task: `Stage 2 Merge: "${labelA}" vs "${labelB}"`,
             model,
             durationMs: Date.now() - started,
-            prompt: subLines,
+            prompt: fullPrompt,
             rawResponse: "",
-            error: err.message,
+            error: err?.message || "Merge check error",
           });
         }
       }
@@ -1027,9 +1415,11 @@ Output ONLY valid JSON, no text:
       const rawVal =
         overrideValue !== undefined ? overrideValue.trim() || null : proposal.proposedValue || null;
       const rawUnit = overrideUnit !== undefined ? overrideUnit : proposal.proposedUnit;
-      const split = splitValueAndUnit(rawVal, rawUnit);
-      const finalVal = split.value;
-      const finalUnit = finalVal ? split.unit : null;
+
+      // Always store strictly in SI base unit!
+      const si = toSiValueAndUnit(rawVal, rawUnit);
+      const finalVal = si.value;
+      const finalUnit = finalVal ? si.unit : null;
 
       await this.directusFetch(`/items/components/${proposal.componentId}`, {
         method: "PATCH",
@@ -1040,6 +1430,7 @@ Output ONLY valid JSON, no text:
       });
       proposal.proposedValue = finalVal;
       proposal.proposedUnit = finalUnit;
+      this.ragCache = null;
     } else if (
       proposal.type === "category_merge" &&
       proposal.sourceCategoryId &&
@@ -1060,6 +1451,7 @@ Output ONLY valid JSON, no text:
       await this.directusFetch(`/items/components_types/${proposal.sourceCategoryId}`, {
         method: "DELETE",
       });
+      this.ragCache = null;
     }
 
     proposal.status = "approved";
@@ -1088,7 +1480,9 @@ Output ONLY valid JSON, no text:
     this.ragInFlight = (async () => {
       try {
         const [compsResp, typesResp] = await Promise.all([
-          this.directusFetch("/items/components?fields=id,name,quantity_available,value,unit,type.id,type.name,type.subcategory,location.name&limit=-1"),
+          this.directusFetch(
+            "/items/components?fields=id,name,quantity_available,value,unit,type.id,type.name,type.subcategory,location.name&limit=-1"
+          ),
           this.directusFetch("/items/components_types?fields=id,name,subcategory&limit=-1"),
         ]);
         const comps: any[] = compsResp?.data || [];
@@ -1120,9 +1514,7 @@ Output ONLY valid JSON, no text:
           .slice(0, 10);
         lines.push(
           `Low stock (<=5): ${
-            low
-              .map((c) => `${c.name}[${c.quantity_available}]`)
-              .join(", ") || "None"
+            low.map((c) => `${c.name}[${c.quantity_available}]`).join(", ") || "None"
           }`
         );
       }
@@ -1136,7 +1528,6 @@ Output ONLY valid JSON, no text:
         );
       }
 
-      // Extract meaningful keywords (>=2 chars, excluding common FR/EN stop words)
       const stopWords = new Set([
         "le", "la", "les", "un", "une", "des", "de", "du", "pour", "avec", "dans",
         "sur", "est", "sont", "quel", "quels", "quelle", "quelles", "que", "qui",
@@ -1151,26 +1542,26 @@ Output ONLY valid JSON, no text:
       if (terms.length > 0) {
         const scored = comps
           .map((c) => {
-            const hay = `${c.name || ""} ${c.value || ""}${c.unit || ""} ${
+            const humanVal = formatSiValue(c.value, c.unit);
+            const hay = `${c.name || ""} ${c.value || ""}${c.unit || ""} ${humanVal} ${
               c.type?.name || ""
             } ${c.type?.subcategory || ""}`.toLowerCase();
             let score = 0;
             for (const term of terms) {
               if (hay.includes(term)) score += 1;
             }
-            return { c, score };
+            return { c, score, humanVal };
           })
           .filter((x) => x.score > 0)
           .sort((a, b) => b.score - a.score)
-          .slice(0, 10)
-          .map((x) => x.c);
+          .slice(0, 10);
 
         if (scored.length > 0) {
           lines.push(
             `Matching parts: ${scored
               .map(
-                (c) =>
-                  `${c.name}${c.value ? ` (${c.value}${c.unit || ""})` : ""} [qty:${
+                ({ c, humanVal }) =>
+                  `${c.name}${humanVal ? ` (${humanVal})` : ""} [qty:${
                     c.quantity_available
                   }${c.location?.name ? ` @${c.location.name}` : ""}]`
               )
@@ -1386,7 +1777,6 @@ Output ONLY valid JSON, no text:
       this.chatActive = false;
       if (this.preemptedByChat) {
         this.preemptedByChat = false;
-        // Resume interrupted background agent task from the beginning
         setTimeout(() => {
           this.runTick().catch((e) => console.warn("[AI Agent] Resume tick error:", e));
         }, 800);

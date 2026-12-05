@@ -53,7 +53,12 @@ import {
 import { TechBadge } from "../components/ui/tech-badge";
 import { AnimatedModal } from "../components/ui/animated-modal";
 import { AnimatedPillTabs } from "../components/ui/tabs";
-import { ELECTRONIC_UNIT_GROUPS, splitValueAndUnit } from "../lib/units";
+import {
+  ELECTRONIC_UNIT_GROUPS,
+  formatSiValue,
+  toHumanValueAndUnit,
+  toSiValueAndUnit,
+} from "../lib/units";
 
 export function ComponentDetails() {
   const { id } = useParams<{ id: string }>();
@@ -91,10 +96,10 @@ export function ComponentDetails() {
       .then((data) => {
         if (data?.proposal) {
           const p = data.proposal;
-          const split = splitValueAndUnit(p.proposedValue, p.proposedUnit);
+          const human = toHumanValueAndUnit(p.proposedValue, p.proposedUnit);
           setAiProposal(p);
-          setAiEditValue(split.value || "");
-          setAiEditUnit(split.unit || "");
+          setAiEditValue(human.value || "");
+          setAiEditUnit(human.unit || "");
         }
       })
       .catch(() => {});
@@ -111,12 +116,13 @@ export function ComponentDetails() {
       });
       if (!res.ok) throw new Error("Failed to apply AI value");
       const data = await res.json();
+      const siFallback = toSiValueAndUnit(aiEditValue, aiEditUnit);
       setComponent((prev) =>
         prev
           ? {
               ...prev,
-              value: data?.proposal?.proposedValue ?? (aiEditValue || null),
-              unit: data?.proposal?.proposedUnit ?? (aiEditUnit || null),
+              value: data?.proposal?.proposedValue ?? siFallback.value,
+              unit: data?.proposal?.proposedUnit ?? siFallback.unit,
             }
           : prev
       );
@@ -541,9 +547,13 @@ export function ComponentDetails() {
               </TechBadge>
             )}
             {component.value && (
-              <TechBadge tone="cyan" mono size="sm">
-                {component.value}
-                {component.unit ? ` ${component.unit}` : ""}
+              <TechBadge
+                tone="cyan"
+                mono
+                size="sm"
+                title={`Stored SI: ${component.value}${component.unit ? ` ${component.unit}` : ""}`}
+              >
+                {formatSiValue(component.value, component.unit)}
               </TechBadge>
             )}
           </div>
@@ -913,7 +923,25 @@ export function ComponentDetails() {
               Classification & Keywords
             </h3>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 mb-5">
+            <div
+              className={`grid grid-cols-1 ${
+                component.value ? "sm:grid-cols-4" : "sm:grid-cols-3"
+              } gap-3.5 mb-5`}
+            >
+              {component.value && (
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#080d1a] border border-cyan-500/25">
+                  <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+                    Nominal Value (SI)
+                  </p>
+                  <p className="font-mono font-bold text-sm text-cyan-600 dark:text-cyan-300">
+                    {formatSiValue(component.value, component.unit)}
+                  </p>
+                  <p className="font-mono text-[10px] text-slate-400 mt-0.5">
+                    SI: {component.value}
+                    {component.unit ? ` ${component.unit}` : ""}
+                  </p>
+                </div>
+              )}
               <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#080d1a] border border-slate-200/70 dark:border-white/8">
                 <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
                   Package / Footprint
