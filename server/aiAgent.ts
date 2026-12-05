@@ -9,7 +9,7 @@ const DEFAULT_OLLAMA_URL = process.env.OLLAMA_URL || "http://127.0.0.1:11434";
 const DEFAULT_OLLAMA_MODEL = process.env.OLLAMA_MODEL || "qwen2.5:1.5b";
 const STATE_FILE = path.join(process.cwd(), "ai-agent-state.json");
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-const CURRENT_PROMPT_VERSION = 2;
+const CURRENT_PROMPT_VERSION = 3;
 
 export type ProposalType = "value_unit" | "category_merge";
 export type ProposalStatus = "pending" | "approved" | "dismissed";
@@ -432,21 +432,19 @@ class LocalAiAgent {
         const tid = Number(t.id);
         const catLabel = `${t.name}${t.subcategory ? ` > ${t.subcategory}` : ""}`;
 
-        const prompt = `Category: "${catLabel}"
+        const systemRule = `Classify one electronics category. Return ONLY JSON: {"eligible": boolean, "metric": string or null}.
+eligible=true ONLY for: Resistors/Potentiometers (Ω), Capacitors (F), Inductors (H), Crystals/Resonators (Hz), Zener Diodes (V), Voltage Regulators/LDOs (Linear, Buck, Boost -> V), LEDs (Vf).
+eligible=false for: Microcontrollers/MCUs, Logic/Op-Amp/Driver/Other ICs, Transistors, MOSFETs, Standard/Schottky/Rectifier Diodes, Modules, Sensors, Connectors, Switches, Motors, Displays, Mechanical parts.`;
 
-Does this category have ONE primary nominal value to extract?
-INCLUDE ONLY: Resistors/Potentiometers (Ω), Capacitors (F), Inductors (H), Crystals/Resonators (Hz), Zener Diodes (V), Voltage Regulators (V), LEDs (Vf).
-EXCLUDE: ICs, microcontrollers, transistors, MOSFETs, modules, sensors, connectors, switches, motors, standard/Schottky/rectifier diodes, displays, mechanical parts.
-
-Return ONLY valid JSON:
-{"eligible": boolean, "metric": string or null}`;
+        const userMsg = `Category: "${catLabel}"`;
+        const fullPromptForLog = `${systemRule}\n\n${userMsg}`;
 
         const started = Date.now();
         this.liveDebugStream = {
           task: `Stage 1 (${i + 1}/${pendingTypes.length}): "${catLabel}"`,
           model,
           startedAt: started,
-          prompt,
+          prompt: fullPromptForLog,
           partialResponse: "",
         };
 
@@ -460,8 +458,11 @@ Return ONLY valid JSON:
               stream: true,
               format: "json",
               keep_alive: "30m",
-              options: { temperature: 0.05, num_ctx: 1024, num_thread: 4, num_predict: 80 },
-              messages: [{ role: "user", content: prompt }],
+              options: { temperature: 0.05, num_ctx: 512, num_thread: 4, num_batch: 256, num_predict: 50 },
+              messages: [
+                { role: "system", content: systemRule },
+                { role: "user", content: userMsg },
+              ],
             }),
           });
 
@@ -530,7 +531,7 @@ Return ONLY valid JSON:
             task: `Stage 1: "${catLabel}" -> ${isEligible ? "ELIGIBLE" : "EXCLUDED"}`,
             model,
             durationMs: Date.now() - started,
-            prompt,
+            prompt: fullPromptForLog,
             rawResponse: raw,
           });
         } catch (catErr: any) {
@@ -545,7 +546,7 @@ Return ONLY valid JSON:
             task: `Stage 1: "${catLabel}"`,
             model,
             durationMs: Date.now() - started,
-            prompt,
+            prompt: fullPromptForLog,
             rawResponse: "",
             error: catErr?.message || "Classification failed",
           });
