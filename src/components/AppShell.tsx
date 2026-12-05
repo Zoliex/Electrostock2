@@ -120,6 +120,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [pendingAgentCount, setPendingAgentCount] = useState<number>(0);
+
+  useEffect(() => {
+    const fetchPending = async () => {
+      try {
+        const res = await fetch("/api/agent/pending-count");
+        if (res.ok) {
+          const data = await res.json();
+          setPendingAgentCount(Number(data?.pending || 0));
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+    };
+    fetchPending();
+    const timer = setInterval(fetchPending, 15000);
+    window.addEventListener("agent-proposals-updated", fetchPending);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("agent-proposals-updated", fetchPending);
+    };
+  }, []);
+
+  const navLinks: SidebarLinkItem[] = PRIMARY_LINKS.map((link) =>
+    link.href === "/tools" && pendingAgentCount > 0
+      ? { ...link, badge: pendingAgentCount }
+      : link
+  );
 
   const handleGlobalSearchChange = (value: string) => {
     if (location.pathname !== "/inventory" && value) {
@@ -199,7 +227,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="flex flex-col gap-6 overflow-y-auto overflow-x-hidden hide-scrollbar">
               <SidebarBrand />
               <nav aria-label="Main navigation" className="flex flex-col gap-1">
-                {PRIMARY_LINKS.map((link) => (
+                {navLinks.map((link) => (
                   <SidebarLink key={link.href} link={link} />
                 ))}
               </nav>
@@ -225,7 +253,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </div>
               </Link>
               <nav className="flex flex-col gap-1.5">
-                {PRIMARY_LINKS.map((link) => (
+                {navLinks.map((link) => (
                   <SidebarLink key={link.href} link={link} />
                 ))}
               </nav>

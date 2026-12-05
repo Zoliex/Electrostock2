@@ -568,6 +568,16 @@ async function startServer() {
   });
 
   // Background Agentic AI Endpoints
+  app.get("/api/agent/pending-count", (_req, res) => {
+    res.json({ pending: aiAgent.getPendingCount() });
+  });
+
+  app.get("/api/agent/component/:id", (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isFinite(id)) return res.status(400).json({ error: "Invalid component ID" });
+    res.json({ proposal: aiAgent.getPendingProposalForComponent(id) });
+  });
+
   app.get("/api/agent/state", async (_req, res) => {
     try {
       const state = await aiAgent.getPublicState();

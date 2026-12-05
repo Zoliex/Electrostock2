@@ -274,6 +274,7 @@ export function Tools() {
           : `Saved value for ${p.componentName}`
       );
       await fetchAgentState();
+      window.dispatchEvent(new Event("agent-proposals-updated"));
     } catch (err: any) {
       toast.error(err.message || "Failed to apply proposal");
     } finally {
@@ -286,6 +287,7 @@ export function Tools() {
     try {
       await fetch(`/api/agent/proposals/${id}/dismiss`, { method: "POST" });
       await fetchAgentState();
+      window.dispatchEvent(new Event("agent-proposals-updated"));
     } catch {
       toast.error("Failed to dismiss proposal");
     } finally {

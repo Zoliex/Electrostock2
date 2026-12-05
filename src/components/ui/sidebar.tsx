@@ -197,6 +197,11 @@ export function SidebarLink({
         )}
       >
         {link.icon}
+        {!open && link.badge !== undefined && Number(link.badge) > 0 && (
+          <span className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-blue-600 text-white text-[9px] font-mono font-bold flex items-center justify-center shadow-sm ring-2 ring-white dark:ring-[#090e1c]">
+            {Number(link.badge) > 99 ? "99+" : link.badge}
+          </span>
+        )}
       </span>
 
       <motion.span

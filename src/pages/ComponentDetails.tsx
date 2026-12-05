@@ -53,6 +53,7 @@ import {
 import { TechBadge } from "../components/ui/tech-badge";
 import { AnimatedModal } from "../components/ui/animated-modal";
 import { AnimatedPillTabs } from "../components/ui/tabs";
+import { ELECTRONIC_UNIT_GROUPS, splitValueAndUnit } from "../lib/units";
 
 export function ComponentDetails() {
   const { id } = useParams<{ id: string }>();
@@ -69,8 +70,79 @@ export function ComponentDetails() {
   const [lowResImageIds, setLowResImageIds] = useState<string[]>([]);
   const [printModalBarcode, setPrintModalBarcode] = useState<string | null>(null);
   const [printMode, setPrintMode] = useState<"pdf" | "fichero">("pdf");
+  const [aiProposal, setAiProposal] = useState<{
+    id: string;
+    confidence: number;
+    reason: string;
+    proposedValue: string | null;
+    proposedUnit: string | null;
+  } | null>(null);
+  const [aiEditValue, setAiEditValue] = useState("");
+  const [aiEditUnit, setAiEditUnit] = useState("");
+  const [resolvingAiProposal, setResolvingAiProposal] = useState(false);
   const viewerRef = useRef<HTMLDivElement>(null);
   const viewerInstance = useRef<Viewer | null>(null);
+
+  useEffect(() => {
+    if (!id) return;
+    setAiProposal(null);
+    fetch(`/api/agent/component/${id}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.proposal) {
+          const p = data.proposal;
+          const split = splitValueAndUnit(p.proposedValue, p.proposedUnit);
+          setAiProposal(p);
+          setAiEditValue(split.value || "");
+          setAiEditUnit(split.unit || "");
+        }
+      })
+      .catch(() => {});
+  }, [id]);
+
+  const handleApproveAiProposal = async () => {
+    if (!aiProposal) return;
+    setResolvingAiProposal(true);
+    try {
+      const res = await fetch(`/api/agent/proposals/${aiProposal.id}/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value: aiEditValue, unit: aiEditUnit }),
+      });
+      if (!res.ok) throw new Error("Failed to apply AI value");
+      const data = await res.json();
+      setComponent((prev) =>
+        prev
+          ? {
+              ...prev,
+              value: data?.proposal?.proposedValue ?? (aiEditValue || null),
+              unit: data?.proposal?.proposedUnit ?? (aiEditUnit || null),
+            }
+          : prev
+      );
+      setAiProposal(null);
+      window.dispatchEvent(new Event("agent-proposals-updated"));
+      toast.success("AI suggested value saved to component");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to save AI value");
+    } finally {
+      setResolvingAiProposal(false);
+    }
+  };
+
+  const handleDismissAiProposal = async () => {
+    if (!aiProposal) return;
+    setResolvingAiProposal(true);
+    try {
+      await fetch(`/api/agent/proposals/${aiProposal.id}/dismiss`, { method: "POST" });
+      setAiProposal(null);
+      window.dispatchEvent(new Event("agent-proposals-updated"));
+    } catch {
+      toast.error("Failed to dismiss proposal");
+    } finally {
+      setResolvingAiProposal(false);
+    }
+  };
 
   const openViewer = (index: number) => {
     if (viewerInstance.current) {
@@ -499,6 +571,81 @@ export function ComponentDetails() {
           </GradientPillButton>
         </div>
       </div>
+
+      {/* AI Value Proposal Banner (if Qwen proposed a missing value for this component) */}
+      {aiProposal && (
+        <div className="mb-6 rounded-2xl border border-blue-500/35 bg-blue-500/[0.08] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="size-10 rounded-xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-400 shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-bold text-slate-900 dark:text-white">
+                  AI Value Suggestion
+                </span>
+                <TechBadge tone="cyan" mono size="sm">
+                  {aiProposal.confidence}% conf
+                </TechBadge>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-300">
+                {aiProposal.reason}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <input
+              type="text"
+              value={aiEditValue}
+              disabled={resolvingAiProposal}
+              onChange={(e) => setAiEditValue(e.target.value)}
+              placeholder="Value"
+              className="w-24 h-9 px-2.5 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-slate-900 dark:text-white outline-none focus:border-blue-500"
+            />
+            <select
+              value={aiEditUnit}
+              disabled={resolvingAiProposal}
+              onChange={(e) => setAiEditUnit(e.target.value)}
+              className="h-9 px-2.5 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white outline-none focus:border-blue-500"
+            >
+              <option value="">—</option>
+              {ELECTRONIC_UNIT_GROUPS.map((grp) => (
+                <optgroup key={grp.label} label={grp.label}>
+                  {grp.units.map((u) => (
+                    <option key={u.value} value={u.value}>
+                      {u.value}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            <GradientPillButton
+              variant="primary"
+              size="sm"
+              disabled={resolvingAiProposal}
+              onClick={handleApproveAiProposal}
+            >
+              {resolvingAiProposal ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Check className="w-3.5 h-3.5" />
+              )}
+              <span>Approve</span>
+            </GradientPillButton>
+            <GradientPillButton
+              variant="ghost"
+              size="sm"
+              disabled={resolvingAiProposal}
+              onClick={handleDismissAiProposal}
+              className="border border-slate-200 dark:border-white/10"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Dismiss</span>
+            </GradientPillButton>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-7">
         {/* Left Column (8 cols): Gallery, Markdown Specs, Parametric Tiles, Files */}

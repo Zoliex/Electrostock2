@@ -176,16 +176,17 @@ class LocalAiAgent {
     this.localPort = port;
     if (this.loopTimer) clearInterval(this.loopTimer);
 
-    // Gentle startup delay (15s), then 1 lightweight task every 75s
+    // Start immediately after boot (5s settle delay) and chain all tasks back-to-back
     setTimeout(() => {
-      this.runTick().catch((e) => console.warn("[AI Agent] Initial tick error:", e));
-    }, 15000);
+      this.runTick().catch((e) => console.warn("[AI Agent] Initial cycle error:", e));
+    }, 5000);
 
+    // Hourly check to wake up for the next weekly cycle (7 days)
     this.loopTimer = setInterval(() => {
-      this.runTick().catch((e) => console.warn("[AI Agent] Tick error:", e));
-    }, 75000);
+      this.runTick().catch((e) => console.warn("[AI Agent] Hourly cycle check error:", e));
+    }, 60 * 60 * 1000);
 
-    console.log("[AI Agent] Background Ollama agent scheduled (every 75s, 15s initial delay)");
+    console.log("[AI Agent] Boot-chained Ollama agent scheduled (5s boot start, weekly cycle)");
   }
 
   async getPublicState() {
@@ -249,9 +250,29 @@ class LocalAiAgent {
     };
   }
 
+  getPendingCount(): number {
+    return this.state.proposals.filter((p) => p.status === "pending").length;
+  }
+
+  getPendingProposalForComponent(componentId: number): AgentProposal | null {
+    return (
+      this.state.proposals.find(
+        (p) =>
+          p.type === "value_unit" &&
+          p.status === "pending" &&
+          Number(p.componentId) === Number(componentId)
+      ) || null
+    );
+  }
+
   setAutoLoop(enabled: boolean) {
     this.state.autoLoopEnabled = enabled;
     this.saveState();
+    if (enabled && !this.isBusy && !this.chatActive) {
+      setTimeout(() => {
+        this.runTick().catch(() => {});
+      }, 250);
+    }
     return this.state.autoLoopEnabled;
   }
 
@@ -260,17 +281,32 @@ class LocalAiAgent {
     const ollama = await getOllamaStatus();
     if (!ollama.available || this.chatActive) return;
 
-    // 1. Check if weekly category merge audit is due
+    // 1. Check if weekly cycle is due (every 7 days): reload categories + unguessed components + merge audit
     const lastAuditMs = this.state.lastWeeklyAuditAt
       ? new Date(this.state.lastWeeklyAuditAt).getTime()
       : 0;
     if (!lastAuditMs || Date.now() - lastAuditMs > SEVEN_DAYS_MS) {
+      if (lastAuditMs > 0) {
+        // Weekly refresh: re-evaluate categories & previously unguessable components
+        this.state.lastValueCategoryAuditAt = null;
+        this.state.classifiedCategoryIds = [];
+        this.state.eligibleValueCategoryIds = [];
+        this.state.categoryTargetMetrics = {};
+        this.state.proposals = this.state.proposals.filter(
+          (p) => !(p.type === "value_unit" && p.status === "dismissed" && p.proposedValue === null)
+        );
+        this.ragCache = null;
+        this.saveState();
+      }
       await this.runCategoryMergeAudit(ollama.model);
-      return;
     }
 
-    // 2. Otherwise analyze 1 unvalued component
-    await this.analyzeNextUnvaluedComponent(ollama.model);
+    // 2. Chain Stage 1 + Stage 2 back-to-back until all eligible unvalued components are processed, then pause
+    while (this.state.autoLoopEnabled && !this.chatActive && !this.isBusy) {
+      const processedOne = await this.analyzeNextUnvaluedComponent(ollama.model);
+      if (!processedOne) break;
+      await new Promise((r) => setTimeout(r, 250));
+    }
   }
 
   /**
@@ -474,8 +510,8 @@ Return ONLY valid JSON:
     await this.analyzeNextUnvaluedComponent(ollama.model || DEFAULT_OLLAMA_MODEL);
   }
 
-  async analyzeNextUnvaluedComponent(model: string) {
-    if (this.isBusy || this.chatActive) return;
+  async analyzeNextUnvaluedComponent(model: string): Promise<boolean> {
+    if (this.isBusy || this.chatActive) return false;
     this.isBusy = true;
     this.currentTask = "Scanning for components missing value/unit...";
     const bgController = new AbortController();
@@ -516,7 +552,7 @@ Return ONLY valid JSON:
 
       if (eligibleSet.size === 0) {
         this.currentTask = null;
-        return;
+        return false;
       }
 
       const handledCompIds = new Set(
@@ -538,7 +574,7 @@ Return ONLY valid JSON:
 
       if (!candidate) {
         this.currentTask = null;
-        return;
+        return false;
       }
 
       const candidateTid =
@@ -617,10 +653,11 @@ Return ONLY valid JSON:
           });
         }
         this.saveState();
+        return true;
       } catch (err: any) {
         if (err?.name === "AbortError" || bgController.signal.aborted) {
           // Preempted by chat — do not record as error or dismissed so it retries later
-          return;
+          return false;
         }
         this.pushDebugLog({
           id: `dbg-${Date.now()}`,
@@ -632,12 +669,14 @@ Return ONLY valid JSON:
           rawResponse: "",
           error: err.message,
         });
+        return true;
       }
     } catch (err: any) {
       if (err?.name === "AbortError" || bgController.signal.aborted) {
-        return;
+        return false;
       }
       console.warn("[AI Agent] analyzeNextUnvaluedComponent error:", err?.message || err);
+      return false;
     } finally {
       this.liveDebugStream = null;
       if (this.activeBgAbort === bgController) this.activeBgAbort = null;
