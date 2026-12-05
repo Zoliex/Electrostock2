@@ -899,8 +899,8 @@ export function QuickValueEntryTool({
                 )}
 
                 {/* Input Row + Unit Quick Pills + Save/Skip */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                  <div className="relative flex-1 min-w-[180px]">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="relative flex-1 min-w-[200px]">
                     <input
                       ref={valueInputRef}
                       type="text"
@@ -988,7 +988,7 @@ export function QuickValueEntryTool({
                       ) : (
                         <Check className="w-4 h-4" />
                       )}
-                      <span>Enregistrer (Entrée)</span>
+                      <span>Enregistrer ↵</span>
                     </GradientPillButton>
 
                     <GradientPillButton

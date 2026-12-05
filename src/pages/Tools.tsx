@@ -19,6 +19,7 @@ import {
   ChevronDown,
   Power,
   Zap,
+  MoreHorizontal,
 } from "lucide-react";
 import { toast } from "sonner";
 import { directus, Component } from "../lib/directus";
@@ -138,6 +139,9 @@ export function Tools() {
   const [showDebugLogs, setShowDebugLogs] = useState(false);
   const [isRunningAudit, setIsRunningAudit] = useState(false);
   const [isReclassifying, setIsReclassifying] = useState(false);
+  const [isMigratingSi, setIsMigratingSi] = useState(false);
+  const [showAgentMenu, setShowAgentMenu] = useState(false);
+  const agentMenuRef = useRef<HTMLDivElement>(null);
   const [edits, setEdits] = useState<Record<string, { value: string; unit: string }>>({});
   const [resolvingId, setResolvingId] = useState<string | null>(null);
 
@@ -264,6 +268,36 @@ export function Tools() {
       toast.error(err.message || "Category audit failed");
     } finally {
       setIsRunningAudit(false);
+    }
+  };
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (agentMenuRef.current && !agentMenuRef.current.contains(e.target as Node)) {
+        setShowAgentMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
+
+  const handleMigrateSi = async () => {
+    setIsMigratingSi(true);
+    setShowAgentMenu(false);
+    try {
+      const res = await fetch("/api/agent/migrate-si", { method: "POST" });
+      if (!res.ok) throw new Error("SI migration failed");
+      const data = await res.json();
+      toast.success(
+        data.migrated > 0
+          ? `${data.migrated} composant(s) converti(s) au format SI`
+          : `Vérifié (${data.scanned} composants) : déjà tous au format SI`
+      );
+      await fetchAgentState();
+    } catch (err: any) {
+      toast.error(err.message || "Erreur de normalisation SI");
+    } finally {
+      setIsMigratingSi(false);
     }
   };
 
@@ -567,10 +601,10 @@ export function Tools() {
       {activeTab === "agent" && (
         <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 pb-10 space-y-6">
           {/* Status & Controls Card */}
-          <CardSpotlight className="p-5 sm:p-6">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2.5">
+          <CardSpotlight className="p-5 sm:p-6 overflow-visible z-20">
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5 min-w-0 flex-1">
                   <span className="text-sm font-bold text-slate-900 dark:text-white">
                     Background Ollama Agent
                   </span>
@@ -591,76 +625,133 @@ export function Tools() {
                     </TechBadge>
                   )}
                   {agentState?.isBusy && agentState.currentTask && (
-                    <TechBadge tone="indigo" mono>
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                      {agentState.currentTask}
+                    <TechBadge tone="indigo" mono className="max-w-full truncate">
+                      <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                      <span className="truncate">{agentState.currentTask}</span>
                     </TechBadge>
                   )}
                 </div>
 
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Weekly pipeline: normalizes existing values to SI, classifies categories & target SI units, checks subcategory merges pair-by-pair, and extracts missing component values in SI format.
-                </p>
-              </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <GradientPillButton
+                    variant="primary"
+                    size="sm"
+                    disabled={agentState?.isBusy || !agentState?.ollama.available}
+                    onClick={handleRunFullCycle}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Run Cycle Now</span>
+                  </GradientPillButton>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <GradientPillButton
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setActiveTab("values")}
-                >
-                  <Zap className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Saisie Manuelle</span>
-                </GradientPillButton>
-                <GradientPillButton
-                  variant={agentState?.autoLoopEnabled ? "secondary" : "primary"}
-                  size="sm"
-                  onClick={handleToggleAutoLoop}
-                >
-                  <Power className="w-3.5 h-3.5" />
-                  <span>{agentState?.autoLoopEnabled ? "Pause Loop" : "Resume Loop"}</span>
-                </GradientPillButton>
+                  <GradientPillButton
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setShowDebugLogs((v) => !v)}
+                    className="border border-slate-200/80 dark:border-white/10"
+                  >
+                    <Terminal className="w-3.5 h-3.5 text-blue-400" />
+                    <span>Qwen Debug ({agentState?.debugLogs.length || 0})</span>
+                    <ChevronDown
+                      className={cn(
+                        "w-3.5 h-3.5 transition-transform",
+                        showDebugLogs && "rotate-180"
+                      )}
+                    />
+                  </GradientPillButton>
 
-                <GradientPillButton
-                  variant="primary"
-                  size="sm"
-                  disabled={agentState?.isBusy || !agentState?.ollama.available}
-                  onClick={handleRunFullCycle}
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Run Cycle Now</span>
-                </GradientPillButton>
+                  {/* Actions Dropdown Menu */}
+                  <div ref={agentMenuRef} className="relative">
+                    <GradientPillButton
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setShowAgentMenu((v) => !v)}
+                    >
+                      <MoreHorizontal className="w-4 h-4" />
+                      <span>Actions</span>
+                      <ChevronDown
+                        className={cn(
+                          "w-3.5 h-3.5 transition-transform",
+                          showAgentMenu && "rotate-180"
+                        )}
+                      />
+                    </GradientPillButton>
 
-                <GradientPillButton
-                  variant="secondary"
-                  size="sm"
-                  disabled={isRunningAudit || !agentState?.ollama.available}
-                  onClick={handleRunWeeklyAudit}
-                >
-                  {isRunningAudit ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <RefreshCw className="w-3.5 h-3.5" />
-                  )}
-                  <span>Run Category Audit</span>
-                </GradientPillButton>
+                    {showAgentMenu && (
+                      <div className="absolute right-0 mt-2 w-64 rounded-2xl border border-slate-200 dark:border-white/12 bg-white dark:bg-[#0b1120] p-1.5 shadow-[0_18px_45px_-10px_rgba(0,0,0,0.75)] z-50 space-y-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowAgentMenu(false);
+                            handleToggleAutoLoop();
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer text-left"
+                        >
+                          <Power className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          <span>
+                            {agentState?.autoLoopEnabled
+                              ? "Mettre en pause la boucle auto"
+                              : "Reprendre la boucle auto"}
+                          </span>
+                        </button>
 
-                <GradientPillButton
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setShowDebugLogs((v) => !v)}
-                  className="border border-slate-200/80 dark:border-white/10"
-                >
-                  <Terminal className="w-3.5 h-3.5 text-blue-400" />
-                  <span>Qwen Debug ({agentState?.debugLogs.length || 0})</span>
-                  <ChevronDown
-                    className={cn(
-                      "w-3.5 h-3.5 transition-transform",
-                      showDebugLogs && "rotate-180"
+                        <button
+                          type="button"
+                          disabled={isRunningAudit || !agentState?.ollama.available}
+                          onClick={() => {
+                            setShowAgentMenu(false);
+                            handleRunWeeklyAudit();
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-45 transition-colors cursor-pointer text-left"
+                        >
+                          <GitMerge className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                          <span>Audit fusion sous-catégories</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isReclassifying || !agentState?.ollama.available}
+                          onClick={() => {
+                            setShowAgentMenu(false);
+                            handleReclassifyCategories();
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-45 transition-colors cursor-pointer text-left"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                          <span>Re-scanner les catégories (Stage 1)</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isMigratingSi}
+                          onClick={handleMigrateSi}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-45 transition-colors cursor-pointer text-left"
+                        >
+                          <Cpu className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          <span>Normaliser l'existant en SI</span>
+                        </button>
+
+                        <div className="my-1 border-t border-slate-200/70 dark:border-white/8" />
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowAgentMenu(false);
+                            setActiveTab("values");
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-cyan-600 dark:text-cyan-300 hover:bg-cyan-500/10 transition-colors cursor-pointer text-left"
+                        >
+                          <Zap className="w-3.5 h-3.5 shrink-0" />
+                          <span>Ouvrir Saisie Valeurs manuelle</span>
+                        </button>
+                      </div>
                     )}
-                  />
-                </GradientPillButton>
+                  </div>
+                </div>
               </div>
+
+              <p className="text-xs text-slate-500 dark:text-slate-400 border-t border-slate-200/60 dark:border-white/8 pt-2.5">
+                Weekly pipeline: normalizes existing values to SI, classifies categories & target SI units, checks subcategory merges pair-by-pair, and extracts missing component values in SI format.
+              </p>
             </div>
           </CardSpotlight>
 

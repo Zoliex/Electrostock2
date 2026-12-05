@@ -36,20 +36,19 @@ export function CardSpotlight({
       )}
       {...props}
     >
-      {/* Top 1px subtle highlight edge */}
+      {/* Contained spotlight layer so overflow-visible can be passed safely when cards host menus */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-blue-400/30 to-transparent opacity-60 group-hover/spotlight:opacity-100 transition-opacity"
-      />
-
-      {/* Mouse-tracking radial spotlight */}
-      <motion.div
-        aria-hidden="true"
-        className="pointer-events-none absolute -inset-px rounded-2xl opacity-0 transition-opacity duration-300 group-hover/spotlight:opacity-100 z-0"
-        style={{
-          background: useMotionTemplate`radial-gradient(${radius}px circle at ${mouseX}px ${mouseY}px, ${spotlightColor}, transparent 80%)`,
-        }}
-      />
+        className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl z-0"
+      >
+        <div className="absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-blue-400/30 to-transparent opacity-60 group-hover/spotlight:opacity-100 transition-opacity" />
+        <motion.div
+          className="absolute -inset-px rounded-2xl opacity-0 transition-opacity duration-300 group-hover/spotlight:opacity-100"
+          style={{
+            background: useMotionTemplate`radial-gradient(${radius}px circle at ${mouseX}px ${mouseY}px, ${spotlightColor}, transparent 80%)`,
+          }}
+        />
+      </div>
 
       <div className="relative z-10 h-full">{children}</div>
     </div>
