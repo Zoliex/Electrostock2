@@ -212,6 +212,18 @@ export function Tools() {
     }
   };
 
+  const handleRunFullCycle = async () => {
+    try {
+      const res = await fetch("/api/agent/run-cycle", { method: "POST" });
+      if (!res.ok) throw new Error("Failed to start full cycle");
+      const data = await res.json();
+      setAgentState(data);
+      toast.success("Full weekly AI cycle started");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to start full cycle");
+    }
+  };
+
   const handleRunWeeklyAudit = async () => {
     setIsRunningAudit(true);
     try {
@@ -517,8 +529,13 @@ export function Tools() {
                   {loadingAgent ? (
                     <TechBadge tone="slate">Connecting...</TechBadge>
                   ) : agentState?.ollama.available ? (
-                    <TechBadge tone="cyan" mono dot pulseDot={agentState.autoLoopEnabled}>
-                      {agentState.ollama.model} • {agentState.autoLoopEnabled ? "Auto-Running" : "Paused"}
+                    <TechBadge tone="cyan" mono dot pulseDot={agentState.isBusy}>
+                      {agentState.ollama.model} •{" "}
+                      {!agentState.autoLoopEnabled
+                        ? "Paused"
+                        : agentState.isBusy
+                        ? "Running Cycle"
+                        : "Cycle Complete (Weekly Sleep)"}
                     </TechBadge>
                   ) : (
                     <TechBadge tone="red" dot>
@@ -534,7 +551,7 @@ export function Tools() {
                 </div>
 
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Runs automatically every 75s on Raspberry Pi 4 (extracts missing values & checks weekly for duplicate categories). Changes are only saved to Directus when you approve them below.
+                  Runs automatically after boot (chains category merge audit, category filter, and value extraction back-to-back, then sleeps until the next weekly cycle). Changes are only saved to Directus when you approve them below.
                 </p>
               </div>
 
@@ -546,6 +563,16 @@ export function Tools() {
                 >
                   <Power className="w-3.5 h-3.5" />
                   <span>{agentState?.autoLoopEnabled ? "Pause Loop" : "Resume Loop"}</span>
+                </GradientPillButton>
+
+                <GradientPillButton
+                  variant="primary"
+                  size="sm"
+                  disabled={agentState?.isBusy || !agentState?.ollama.available}
+                  onClick={handleRunFullCycle}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Run Cycle Now</span>
                 </GradientPillButton>
 
                 <GradientPillButton

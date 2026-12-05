@@ -8,6 +8,7 @@ const DEFAULT_OLLAMA_URL = process.env.OLLAMA_URL || "http://127.0.0.1:11434";
 const DEFAULT_OLLAMA_MODEL = process.env.OLLAMA_MODEL || "qwen2.5:1.5b";
 const STATE_FILE = path.join(process.cwd(), "ai-agent-state.json");
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+const CURRENT_PROMPT_VERSION = 2;
 
 export type ProposalType = "value_unit" | "category_merge";
 export type ProposalStatus = "pending" | "approved" | "dismissed";
@@ -50,6 +51,7 @@ export interface AgentDebugLog {
 }
 
 interface PersistedAgentState {
+  promptVersion?: number;
   autoLoopEnabled: boolean;
   lastWeeklyAuditAt: string | null;
   lastValueCategoryAuditAt: string | null;
@@ -108,22 +110,33 @@ class LocalAiAgent {
             }
             return p;
           });
+        const isCurrentVersion = Number(raw.promptVersion) === CURRENT_PROMPT_VERSION;
+        const filteredProposals = isCurrentVersion
+          ? sanitizedProposals
+          : sanitizedProposals.filter(
+              (p) => !(p.type === "value_unit" && p.status === "dismissed" && p.proposedValue === null)
+            );
         return {
+          promptVersion: CURRENT_PROMPT_VERSION,
           autoLoopEnabled: raw.autoLoopEnabled !== false,
-          lastWeeklyAuditAt: raw.lastWeeklyAuditAt || null,
-          lastValueCategoryAuditAt: raw.lastValueCategoryAuditAt || null,
-          lastValueCategoryReason: raw.lastValueCategoryReason || null,
-          eligibleValueCategoryIds: Array.isArray(raw.eligibleValueCategoryIds)
-            ? raw.eligibleValueCategoryIds.map(Number)
-            : [],
+          lastWeeklyAuditAt: isCurrentVersion ? raw.lastWeeklyAuditAt || null : null,
+          lastValueCategoryAuditAt: isCurrentVersion ? raw.lastValueCategoryAuditAt || null : null,
+          lastValueCategoryReason: isCurrentVersion ? raw.lastValueCategoryReason || null : null,
+          eligibleValueCategoryIds:
+            isCurrentVersion && Array.isArray(raw.eligibleValueCategoryIds)
+              ? raw.eligibleValueCategoryIds.map(Number)
+              : [],
           categoryTargetMetrics:
-            raw.categoryTargetMetrics && typeof raw.categoryTargetMetrics === "object"
+            isCurrentVersion &&
+            raw.categoryTargetMetrics &&
+            typeof raw.categoryTargetMetrics === "object"
               ? raw.categoryTargetMetrics
               : {},
-          classifiedCategoryIds: Array.isArray(raw.classifiedCategoryIds)
-            ? raw.classifiedCategoryIds.map(Number)
-            : [],
-          proposals: sanitizedProposals,
+          classifiedCategoryIds:
+            isCurrentVersion && Array.isArray(raw.classifiedCategoryIds)
+              ? raw.classifiedCategoryIds.map(Number)
+              : [],
+          proposals: filteredProposals,
           debugLogs: Array.isArray(raw.debugLogs) ? raw.debugLogs.slice(0, 40) : [],
         };
       }
@@ -131,6 +144,7 @@ class LocalAiAgent {
       console.warn("[AI Agent] Failed to load state file, starting fresh:", err);
     }
     return {
+      promptVersion: CURRENT_PROMPT_VERSION,
       autoLoopEnabled: true,
       lastWeeklyAuditAt: null,
       lastValueCategoryAuditAt: null,
@@ -274,6 +288,20 @@ class LocalAiAgent {
       }, 250);
     }
     return this.state.autoLoopEnabled;
+  }
+
+  async runFullCycle() {
+    this.state.lastWeeklyAuditAt = null;
+    this.state.lastValueCategoryAuditAt = null;
+    this.state.classifiedCategoryIds = [];
+    this.state.eligibleValueCategoryIds = [];
+    this.state.categoryTargetMetrics = {};
+    this.state.proposals = this.state.proposals.filter(
+      (p) => !(p.type === "value_unit" && p.status === "dismissed" && p.proposedValue === null)
+    );
+    this.ragCache = null;
+    this.saveState();
+    this.runTick().catch((e) => console.warn("[AI Agent] Manual full cycle error:", e));
   }
 
   async runTick() {

@@ -593,6 +593,15 @@ async function startServer() {
     res.json({ autoLoopEnabled: next });
   });
 
+  app.post("/api/agent/run-cycle", async (_req, res) => {
+    try {
+      await aiAgent.runFullCycle();
+      res.json(await aiAgent.getPublicState());
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.post("/api/agent/run-audit", async (_req, res) => {
     try {
       await aiAgent.runCategoryMergeAudit();
