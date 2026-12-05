@@ -489,7 +489,7 @@ export function Tools() {
     <main className="flex-1 flex flex-col w-full">
       {/* Top Tools Header & Navigation Tabs */}
       <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 pt-6 pb-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="size-10 rounded-xl bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-500 dark:text-blue-300">
               <Wrench className="w-5 h-5" />
@@ -508,6 +508,7 @@ export function Tools() {
             layoutId="tools-hub-tabs"
             value={activeTab}
             onChange={setActiveTab}
+            className="flex-wrap max-w-full"
             options={[
               {
                 value: "agent",

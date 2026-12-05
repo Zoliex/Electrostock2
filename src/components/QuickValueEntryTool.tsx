@@ -177,11 +177,17 @@ export function QuickValueEntryTool({
             "location.unique_id",
             "other_images.directus_files_id",
           ] as any,
-          sort: ["type.name", "name"] as any,
+          sort: ["-id"],
           limit: -1,
         })
       );
-      const list = (Array.isArray(data) ? data : []) as unknown as Component[];
+      const list = ((Array.isArray(data) ? data : []) as unknown as Component[]).sort((a, b) => {
+        const ta = typeof a.type === "object" && a.type ? (a.type as ComponentType) : null;
+        const tb = typeof b.type === "object" && b.type ? (b.type as ComponentType) : null;
+        const catA = `${ta?.name || ""} ${ta?.subcategory || ""}`;
+        const catB = `${tb?.name || ""} ${tb?.subcategory || ""}`;
+        return catA.localeCompare(catB) || (a.name || "").localeCompare(b.name || "");
+      });
       setAllUnvalued(list);
     } catch (err) {
       console.error("Failed to fetch unvalued components:", err);
