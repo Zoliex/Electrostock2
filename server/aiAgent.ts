@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import os from "os";
 import { getOllamaStatus, extractComponentValueWithOllama } from "../src/lib/ollama.ts";
 import { normalizeElectronicUnit, splitValueAndUnit } from "../src/lib/units.ts";
 
@@ -304,8 +305,39 @@ class LocalAiAgent {
     this.runTick().catch((e) => console.warn("[AI Agent] Manual full cycle error:", e));
   }
 
+  private async unloadOllamaModels() {
+    try {
+      const psRes = await fetch(`${DEFAULT_OLLAMA_URL}/api/ps`);
+      if (!psRes.ok) return;
+      const data = await psRes.json();
+      const models = Array.isArray(data?.models) ? data.models : [];
+      for (const m of models) {
+        const name = m?.name || m?.model;
+        if (!name) continue;
+        await fetch(`${DEFAULT_OLLAMA_URL}/api/generate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: name, keep_alive: 0 }),
+        }).catch(() => {});
+      }
+    } catch {
+      // Ignore if Ollama unreachable
+    }
+  }
+
   async runTick() {
     if (!this.state.autoLoopEnabled || this.isBusy || this.chatActive) return;
+
+    // RAM safeguard on low-memory hosts (<= 5 GB total, e.g. RPi4)
+    const isLowRamHost = os.totalmem() <= 5 * 1024 ** 3;
+    if (isLowRamHost && os.freemem() < 180 * 1024 * 1024) {
+      await this.unloadOllamaModels();
+      if (os.freemem() < 140 * 1024 * 1024) {
+        console.warn("[AI Agent] Skipping background tick: free RAM critically low");
+        return;
+      }
+    }
+
     const ollama = await getOllamaStatus();
     if (!ollama.available || this.chatActive) return;
 
@@ -334,6 +366,11 @@ class LocalAiAgent {
       const processedOne = await this.analyzeNextUnvaluedComponent(ollama.model);
       if (!processedOne) break;
       await new Promise((r) => setTimeout(r, 250));
+    }
+
+    // Cycle finished & going to weekly sleep: free Ollama model RAM on low-RAM hosts
+    if (!this.chatActive && isLowRamHost) {
+      await this.unloadOllamaModels();
     }
   }
 

@@ -6,8 +6,15 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(({mode}) => {
   const env = loadEnv(mode, '.', '');
+  const isLowRam = process.env.ELECTROSTOCK_LOW_RAM === '1';
   return {
     publicDir: 'public',
+    build: {
+      sourcemap: !isLowRam,
+      rollupOptions: {
+        maxParallelFileOps: isLowRam ? 2 : 20,
+      },
+    },
     plugins: [
       react(), 
       tailwindcss(),
