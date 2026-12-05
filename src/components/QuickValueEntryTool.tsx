@@ -155,7 +155,7 @@ export function QuickValueEntryTool({
       const data = await directus.request(
         readItems("components", {
           filter: {
-            _or: [{ value: { _null: true } }, { value: { _eq: "" } }],
+            _or: [{ value: { _null: true } }, { value: { _empty: true } }],
           } as any,
           fields: [
             "id",

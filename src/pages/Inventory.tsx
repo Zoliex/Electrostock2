@@ -324,7 +324,7 @@ export function Inventory() {
 
     if (unitFilter === "__missing__") {
       filter._and.push({
-        _or: [{ value: { _null: true } }, { value: { _eq: "" } }],
+        _or: [{ value: { _null: true } }, { value: { _empty: true } }],
       });
       if (valueFilter.trim()) {
         filter._and.push({ value: { _icontains: valueFilter.trim() } });

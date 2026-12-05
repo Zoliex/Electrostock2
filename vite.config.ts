@@ -22,6 +22,8 @@ export default defineConfig(({mode}) => {
         registerType: 'autoUpdate',
         includeAssets: ['favicon-v2.ico', 'pwa-192-v2.png', 'pwa-512-v2.png'],
         workbox: {
+          skipWaiting: true,
+          clientsClaim: true,
           maximumFileSizeToCacheInBytes: 5000000, // 5MB
           navigateFallbackDenylist: [/^\/directus/, /^\/api/],
         },
