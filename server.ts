@@ -19,9 +19,13 @@ import { aiAgent } from "./server/aiAgent.ts";
 
 dotenv.config();
 
-// Prevent server process termination on unexpected network/socket errors
-process.on("uncaughtException", (err) => {
+// Prevent server process termination on unexpected network/socket errors,
+// EXCEPT fatal bind conflicts (EADDRINUSE) which must exit so PM2 doesn't keep half-dead zombies
+process.on("uncaughtException", (err: any) => {
   console.error("[Process] Uncaught exception:", err);
+  if (err?.code === "EADDRINUSE" || err?.code === "EACCES") {
+    process.exit(1);
+  }
 });
 process.on("unhandledRejection", (reason) => {
   console.error("[Process] Unhandled rejection:", reason);
@@ -743,11 +747,22 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
+    const indexHtmlPath = path.join(distPath, 'index.html');
     app.use(express.static(distPath));
     app.get("*", (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      if (!fs.existsSync(indexHtmlPath)) {
+        return res.status(503).send("Frontend build (dist/index.html) is missing or being deployed.");
+      }
+      res.sendFile(indexHtmlPath);
     });
   }
+
+  httpServer.on("error", (err: any) => {
+    console.error(`[HTTP] Listen error on port ${PORT}:`, err?.message || err);
+    if (err?.code === "EADDRINUSE" || err?.code === "EACCES") {
+      process.exit(1);
+    }
+  });
 
   httpServer.listen(Number(PORT), "0.0.0.0", () => {
     aiAgent.start(Number(PORT));
@@ -762,6 +777,12 @@ async function startServer() {
   });
 
   if (httpsServer) {
+    httpsServer.on("error", (err: any) => {
+      console.error(`[HTTPS] Listen error on port ${HTTPS_PORT}:`, err?.message || err);
+      if (err?.code === "EADDRINUSE" || err?.code === "EACCES") {
+        process.exit(1);
+      }
+    });
     httpsServer.listen(Number(HTTPS_PORT), "0.0.0.0", () => {
       const netAddrs = getLocalNetworkAddresses();
       console.log(`\n========================================================`);
