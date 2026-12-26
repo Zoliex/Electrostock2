@@ -443,7 +443,7 @@ export function setupScannerWebSocket(
   });
 
   // Periodic cleanup of stale rooms (> 12 hours old with 0 clients)
-  setInterval(() => {
+  const cleanupInterval = setInterval(() => {
     const now = Date.now();
     for (const [id, room] of rooms.entries()) {
       if (room.clients.size === 0 && now - room.updatedAt > 12 * 60 * 60 * 1000) {
@@ -451,4 +451,24 @@ export function setupScannerWebSocket(
       }
     }
   }, 30 * 60 * 1000);
+  cleanupInterval.unref?.();
+
+  return {
+    close: () =>
+      new Promise<void>((resolve) => {
+        clearInterval(cleanupInterval);
+        try {
+          for (const client of wss.clients) {
+            try {
+              client.terminate();
+            } catch {
+              // ignore
+            }
+          }
+          wss.close(() => resolve());
+        } catch {
+          resolve();
+        }
+      })
+  };
 }

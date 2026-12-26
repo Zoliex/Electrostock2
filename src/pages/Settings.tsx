@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { motion } from "motion/react";
 import {
   Save,
@@ -13,6 +13,9 @@ import {
   Palette,
   Coins,
   Sparkles,
+  Archive,
+  Download,
+  Upload,
 } from "lucide-react";
 import { toast } from "sonner";
 import { directus, Component } from "../lib/directus";
@@ -42,6 +45,94 @@ export function Settings() {
   const [isPricingModalOpen, setIsPricingModalOpen] = useState(false);
   const [pricingComponents, setPricingComponents] = useState<Component[]>([]);
   const [isLoadingPricingData, setIsLoadingPricingData] = useState(false);
+
+  // Full ZIP Backup Export/Import State
+  const [isExportingBackup, setIsExportingBackup] = useState(false);
+  const [isImportingBackup, setIsImportingBackup] = useState(false);
+  const [importMode, setImportMode] = useState<"replace" | "merge">("replace");
+  const backupFileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleExportBackup = async () => {
+    setIsExportingBackup(true);
+    try {
+      const res = await fetch("/api/backup/export");
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `Export failed (${res.status})`);
+      }
+      const countsHeader = res.headers.get("X-Backup-Counts");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const dateStr = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `electrostock-backup-${dateStr}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+
+      if (countsHeader) {
+        try {
+          const c = JSON.parse(countsHeader);
+          toast.success(
+            `Backup exported: ${c.components} components, ${c.boxes} boxes, ${c.files} files/images`
+          );
+          return;
+        } catch {}
+      }
+      toast.success("Full backup (.zip) downloaded successfully");
+    } catch (err: any) {
+      console.error("Backup export failed:", err);
+      toast.error(err.message || "Failed to export backup");
+    } finally {
+      setIsExportingBackup(false);
+    }
+  };
+
+  const handleImportFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    if (
+      importMode === "replace" &&
+      !window.confirm(
+        "Replace mode will delete all existing components, categories, packages, boxes, and files before restoring from this .zip backup. Continue?"
+      )
+    ) {
+      return;
+    }
+
+    setIsImportingBackup(true);
+    try {
+      const formData = new FormData();
+      formData.append("mode", importMode);
+      formData.append("backup", file);
+
+      const res = await fetch("/api/backup/import", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || `Import failed (${res.status})`);
+      }
+
+      const c = data.counts || {};
+      toast.success(
+        `Backup restored (${data.mode}): ${c.components ?? 0} components, ${c.boxes ?? 0} boxes, ${c.files ?? 0} files/images`
+      );
+      if (Array.isArray(data.warnings) && data.warnings.length > 0) {
+        toast.warning(`${data.warnings.length} warning(s) during import. Check server logs for details.`);
+      }
+    } catch (err: any) {
+      console.error("Backup import failed:", err);
+      toast.error(err.message || "Failed to import backup");
+    } finally {
+      setIsImportingBackup(false);
+    }
+  };
 
   const handleOpenAutoPricing = async () => {
     try {
@@ -363,6 +454,109 @@ export function Settings() {
                 {isLoadingPricingData ? "Loading SKUs..." : "Launch Auto-Price Stock"}
               </span>
             </GradientPillButton>
+          </div>
+        </CardSpotlight>
+
+        {/* Full Database & Files Backup (.zip) */}
+        <CardSpotlight className="p-0">
+          <div className="px-6 py-4 border-b border-slate-200/80 dark:border-white/10 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="size-9 rounded-xl bg-amber-500/15 border border-amber-400/25 flex items-center justify-center text-amber-600 dark:text-amber-300">
+                <Archive className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                  Full Database & Files Backup (.zip)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Export or restore all components, boxes, categories, packages, images, datasheets, and attachments.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-200/70 dark:border-white/10">
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-slate-900 dark:text-white">
+                  Export Complete Archive
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl">
+                  Packages the entire database (tables & relations) together with every stored image, PDF datasheet, and attachment into a single portable .zip file.
+                </p>
+              </div>
+              <GradientPillButton
+                variant="secondary"
+                size="md"
+                onClick={handleExportBackup}
+                disabled={isExportingBackup || isImportingBackup}
+                className="shrink-0"
+              >
+                {isExportingBackup ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4 text-cyan-500" />
+                )}
+                <span>{isExportingBackup ? "Exporting ZIP..." : "Export Full Backup (.zip)"}</span>
+              </GradientPillButton>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-2 flex-1">
+                <p className="text-sm font-bold text-slate-900 dark:text-white">
+                  Import / Restore Archive
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl">
+                  Restore a previously exported .zip archive including all records and media files.
+                </p>
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="backup-import-mode"
+                      value="replace"
+                      checked={importMode === "replace"}
+                      onChange={() => setImportMode("replace")}
+                      className="accent-cyan-500"
+                    />
+                    <span>Replace existing database (clean restore)</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="backup-import-mode"
+                      value="merge"
+                      checked={importMode === "merge"}
+                      onChange={() => setImportMode("merge")}
+                      className="accent-cyan-500"
+                    />
+                    <span>Merge with existing records</span>
+                  </label>
+                </div>
+              </div>
+
+              <input
+                ref={backupFileInputRef}
+                type="file"
+                accept=".zip,application/zip"
+                onChange={handleImportFileSelected}
+                className="hidden"
+              />
+              <GradientPillButton
+                variant="primary"
+                size="md"
+                onClick={() => backupFileInputRef.current?.click()}
+                disabled={isImportingBackup || isExportingBackup}
+                className="shrink-0"
+              >
+                {isImportingBackup ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Upload className="w-4 h-4" />
+                )}
+                <span>{isImportingBackup ? "Importing ZIP..." : "Import Backup (.zip)"}</span>
+              </GradientPillButton>
+            </div>
           </div>
         </CardSpotlight>
 

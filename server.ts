@@ -11,11 +11,11 @@ import { GoogleGenAI } from "@google/genai";
 import { createProxyMiddleware } from "http-proxy-middleware";
 import { createMockDirectusRouter } from "./server/mockDirectus.ts";
 import { getLcscComponentDetails, searchCatalogComponents } from "./server/lcsc.ts";
+import multer from "multer";
+import { exportFullBackupZip, importFullBackupZip } from "./server/backup.ts";
 import { setupScannerWebSocket, getLocalNetworkAddresses } from "./server/scannerWs.ts";
 import { estimateComponentPrice } from "./server/autoPrice.ts";
-import { getOllamaStatus, extractComponentValueWithOllama } from "./src/lib/ollama.ts";
 import { toSiValueAndUnit } from "./src/lib/units.ts";
-import { aiAgent } from "./server/aiAgent.ts";
 
 dotenv.config();
 
@@ -184,6 +184,73 @@ async function startServer() {
     dotenv.config({ override: true });
     getSettings();
     res.json({ success: true, message: "Configuration reloaded." });
+  });
+
+  // Full Database + Files/Images Backup Export & Import (.zip)
+  const backupUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 512 * 1024 * 1024 },
+  });
+
+  const resolveActiveDirectusTarget = () => {
+    const current = getSettings();
+    const targetUrl = current.directusUrl ? current.directusUrl.trim() : "";
+    const isCustomUrl = targetUrl !== "" && !targetUrl.includes("directus.example.com");
+    const baseUrl = isCustomUrl ? targetUrl : `http://127.0.0.1:${PORT}/directus`;
+    const token = process.env.DIRECTUS_TOKEN || "MprhfY1x9EXUx-JIcxMnUzF6jY3lyC-Y";
+    return { baseUrl, token, current };
+  };
+
+  app.get("/api/backup/export", async (_req, res) => {
+    try {
+      const { baseUrl, token, current } = resolveActiveDirectusTarget();
+      console.log(`[API] GET /api/backup/export from ${baseUrl}`);
+      const { buffer, counts } = await exportFullBackupZip(baseUrl, token, current);
+      const dateStr = new Date().toISOString().slice(0, 10);
+      console.log(`[Backup] Exported ZIP (${buffer.length} bytes):`, counts);
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader("Content-Disposition", `attachment; filename="electrostock-backup-${dateStr}.zip"`);
+      res.setHeader("X-Backup-Counts", JSON.stringify(counts));
+      res.send(buffer);
+    } catch (err: any) {
+      console.error("[API] Backup export error:", err);
+      res.status(500).json({ error: err.message || "Failed to export backup" });
+    }
+  });
+
+  app.post("/api/backup/import", backupUpload.single("backup"), async (req, res) => {
+    try {
+      const file = (req as any).file;
+      if (!file?.buffer) {
+        return res.status(400).json({ error: "Backup .zip file is required" });
+      }
+      const mode = req.body?.mode === "merge" ? "merge" : "replace";
+      const { baseUrl, token } = resolveActiveDirectusTarget();
+      console.log(`[API] POST /api/backup/import (mode=${mode}, size=${file.buffer.length}) -> ${baseUrl}`);
+
+      const result = await importFullBackupZip(
+        file.buffer,
+        baseUrl,
+        token,
+        mode,
+        (importedSettings) => {
+          const current = getSettings();
+          const merged = {
+            ...current,
+            criticalStockThreshold:
+              importedSettings.criticalStockThreshold ?? current.criticalStockThreshold,
+            enableAiSuggestions:
+              importedSettings.enableAiSuggestions ?? current.enableAiSuggestions,
+          };
+          fs.writeFileSync(SETTINGS_FILE, JSON.stringify(merged, null, 2));
+        }
+      );
+
+      res.json(result);
+    } catch (err: any) {
+      console.error("[API] Backup import error:", err);
+      res.status(500).json({ error: err.message || "Failed to import backup" });
+    }
   });
 
   // SerpApi Image Search Proxy Route
@@ -479,187 +546,6 @@ async function startServer() {
     }
   });
 
-  // Local Ollama Status & Value/Unit Extraction Endpoints
-  app.get("/api/ollama/status", async (_req, res) => {
-    const status = await getOllamaStatus();
-    res.json(status);
-  });
-
-  app.post("/api/ollama/extract-value", async (req, res) => {
-    const { component, model } = req.body || {};
-    if (!component || !component.name) {
-      return res.status(400).json({ error: "Component object with 'name' is required" });
-    }
-    try {
-      const result = await extractComponentValueWithOllama(component, model);
-      res.json(result);
-    } catch (err: any) {
-      console.error("[API] Ollama extract-value error:", err.message);
-      res.status(500).json({ error: err.message || "Failed to extract value via Ollama" });
-    }
-  });
-
-  app.post("/api/ollama/warmup", async (req, res) => {
-    const { model } = req.body || {};
-    const result = await aiAgent.warmupModel(typeof model === "string" ? model : undefined);
-    res.json(result);
-  });
-
-  app.post("/api/ollama/chat", async (req, res) => {
-    const { messages, includeInventoryContext, model } = req.body || {};
-    if (!Array.isArray(messages) || messages.length === 0) {
-      return res.status(400).json({ error: "Messages array is required" });
-    }
-    try {
-      const result = await aiAgent.chatWithQwen(
-        messages,
-        Boolean(includeInventoryContext),
-        typeof model === "string" ? model : undefined
-      );
-      res.json(result);
-    } catch (err: any) {
-      res.status(500).json({ error: err.message || "Qwen chat failed" });
-    }
-  });
-
-  app.post("/api/ollama/chat-stream", async (req, res) => {
-    const { messages, includeInventoryContext, model } = req.body || {};
-    if (!Array.isArray(messages) || messages.length === 0) {
-      return res.status(400).json({ error: "Messages array is required" });
-    }
-
-    res.setHeader("Content-Type", "text/event-stream");
-    res.setHeader("Cache-Control", "no-cache");
-    res.setHeader("Connection", "keep-alive");
-    res.flushHeaders?.();
-
-    const streamAbort = new AbortController();
-    req.on("close", () => {
-      streamAbort.abort();
-    });
-
-    try {
-      const result = await aiAgent.streamChatWithQwen(
-        messages,
-        Boolean(includeInventoryContext),
-        (token) => {
-          res.write(`data: ${JSON.stringify({ token })}\n\n`);
-        },
-        (statusInfo) => {
-          res.write(`data: ${JSON.stringify({ status: statusInfo })}\n\n`);
-        },
-        typeof model === "string" ? model : undefined,
-        streamAbort.signal
-      );
-      res.write(
-        `data: ${JSON.stringify({
-          done: true,
-          durationMs: result.durationMs,
-          model: result.model,
-          evalCount: result.evalCount,
-          tokensPerSec: result.tokensPerSec,
-        })}\n\n`
-      );
-      res.end();
-    } catch (err: any) {
-      if (err?.name === "AbortError" || streamAbort.signal.aborted) {
-        res.end();
-        return;
-      }
-      res.write(`data: ${JSON.stringify({ error: err.message || "Qwen chat stream failed" })}\n\n`);
-      res.end();
-    }
-  });
-
-  // Background Agentic AI Endpoints
-  app.get("/api/agent/pending-count", (_req, res) => {
-    res.json({ pending: aiAgent.getPendingCount() });
-  });
-
-  app.get("/api/agent/component/:id", (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isFinite(id)) return res.status(400).json({ error: "Invalid component ID" });
-    res.json({ proposal: aiAgent.getPendingProposalForComponent(id) });
-  });
-
-  app.post("/api/agent/component/:id/resolve", (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isFinite(id)) return res.status(400).json({ error: "Invalid component ID" });
-    const { value, unit } = req.body || {};
-    const out = aiAgent.resolveComponentProposals(id, value ?? null, unit ?? null);
-    res.json(out);
-  });
-
-  app.post("/api/agent/migrate-si", async (_req, res) => {
-    try {
-      const result = await aiAgent.migrateExistingValuesToSi();
-      res.json(result);
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  app.get("/api/agent/state", async (_req, res) => {
-    try {
-      const state = await aiAgent.getPublicState();
-      res.json(state);
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  app.post("/api/agent/toggle", (req, res) => {
-    const { enabled } = req.body || {};
-    const next = aiAgent.setAutoLoop(Boolean(enabled));
-    res.json({ autoLoopEnabled: next });
-  });
-
-  app.post("/api/agent/run-cycle", async (_req, res) => {
-    try {
-      await aiAgent.runFullCycle();
-      res.json(await aiAgent.getPublicState());
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  app.post("/api/agent/run-audit", async (_req, res) => {
-    try {
-      await aiAgent.runCategoryMergeAudit();
-      res.json(await aiAgent.getPublicState());
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  app.post("/api/agent/reclassify-categories", async (_req, res) => {
-    try {
-      await aiAgent.forceReclassifyCategories();
-      res.json(await aiAgent.getPublicState());
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  app.post("/api/agent/proposals/:id/approve", async (req, res) => {
-    try {
-      const { value, unit } = req.body || {};
-      const updated = await aiAgent.approveProposal(req.params.id, value, unit);
-      res.json({ proposal: updated });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  app.post("/api/agent/proposals/:id/dismiss", (req, res) => {
-    try {
-      const updated = aiAgent.dismissProposal(req.params.id);
-      res.json({ proposal: updated });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
   // Batch Component Automatic Price Estimation
   app.post("/api/batch-auto-price", async (req, res) => {
     dotenv.config({ override: true });
@@ -726,15 +612,17 @@ async function startServer() {
   }
 
   const activeServers = httpsServer ? [httpServer, httpsServer] : [httpServer];
-  setupScannerWebSocket(app, activeServers, Number(PORT), Number(HTTPS_PORT));
+  const scannerWsHandle = setupScannerWebSocket(app, activeServers, Number(PORT), Number(HTTPS_PORT));
 
   const isProduction =
     process.env.NODE_ENV === "production" ||
     (typeof __filename !== "undefined" && __filename.includes("dist"));
 
+  let viteServer: Awaited<ReturnType<typeof createViteServer>> | null = null;
+
   // Vite middleware for development (only when not running production build)
   if (!isProduction) {
-    const vite = await createViteServer({
+    viteServer = await createViteServer({
       server: {
         middlewareMode: true,
         host: "0.0.0.0",
@@ -744,7 +632,7 @@ async function startServer() {
       },
       appType: "spa",
     });
-    app.use(vite.middlewares);
+    app.use(viteServer.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     const indexHtmlPath = path.join(distPath, 'index.html');
@@ -757,6 +645,15 @@ async function startServer() {
     });
   }
 
+  // Track open TCP sockets so we can force-close keep-alive connections on PM2 restart/stop
+  const openSockets = new Set<any>();
+  for (const srv of activeServers) {
+    srv.on("connection", (socket: any) => {
+      openSockets.add(socket);
+      socket.on("close", () => openSockets.delete(socket));
+    });
+  }
+
   httpServer.on("error", (err: any) => {
     console.error(`[HTTP] Listen error on port ${PORT}:`, err?.message || err);
     if (err?.code === "EADDRINUSE" || err?.code === "EACCES") {
@@ -765,7 +662,6 @@ async function startServer() {
   });
 
   httpServer.listen(Number(PORT), "0.0.0.0", () => {
-    aiAgent.start(Number(PORT));
     const netAddrs = getLocalNetworkAddresses();
     console.log(`\n========================================================`);
     console.log(`HTTP Server running on 0.0.0.0:${PORT} (accessible on all network interfaces)`);
@@ -794,6 +690,60 @@ async function startServer() {
       console.log(`========================================================\n`);
     });
   }
+
+  let isShuttingDown = false;
+  const closeServer = (srv: http.Server | https.Server) =>
+    new Promise<void>((resolve) => {
+      if (!srv.listening) return resolve();
+      try {
+        srv.close(() => resolve());
+        (srv as any).closeAllConnections?.();
+      } catch {
+        resolve();
+      }
+    });
+
+  const gracefulShutdown = async (signal: string) => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+    console.log(`\n[Shutdown] Received ${signal}. Closing ports ${PORT}${httpsServer ? ` & ${HTTPS_PORT}` : ""}...`);
+
+    const forceTimer = setTimeout(() => {
+      console.warn("[Shutdown] Force exiting after timeout.");
+      for (const sock of openSockets) {
+        try { sock.destroy(); } catch {}
+      }
+      process.exit(0);
+    }, 2500);
+    forceTimer.unref?.();
+
+    try {
+      await scannerWsHandle.close();
+      if (viteServer) {
+        await viteServer.close();
+      }
+      for (const sock of openSockets) {
+        try { sock.destroy(); } catch {}
+      }
+      await Promise.all(activeServers.map(closeServer));
+      console.log("[Shutdown] All servers and ports closed cleanly.");
+    } catch (err) {
+      console.error("[Shutdown] Error during cleanup:", err);
+    } finally {
+      clearTimeout(forceTimer);
+      process.exit(0);
+    }
+  };
+
+  process.once("SIGINT", () => gracefulShutdown("SIGINT"));
+  process.once("SIGTERM", () => gracefulShutdown("SIGTERM"));
+  process.once("SIGBREAK", () => gracefulShutdown("SIGBREAK"));
+  process.once("SIGHUP", () => gracefulShutdown("SIGHUP"));
+  process.on("message", (msg) => {
+    if (msg === "shutdown") {
+      gracefulShutdown("PM2_SHUTDOWN");
+    }
+  });
 }
 
 startServer();

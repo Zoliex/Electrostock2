@@ -1429,18 +1429,6 @@ export function AddComponent() {
 
         if (isEditMode && id && !isBatchMode) {
           await directus.request(updateItem("components", Number(id), componentData));
-          if (componentData.value) {
-            fetch(`/api/agent/component/${Number(id)}/resolve`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                value: componentData.value,
-                unit: componentData.unit,
-              }),
-            })
-              .then(() => window.dispatchEvent(new Event("agent-proposals-updated")))
-              .catch(() => {});
-          }
         } else {
           const newComponentRes = await directus.request(createItem("components", componentData));
           componentId = (newComponentRes as any).id;

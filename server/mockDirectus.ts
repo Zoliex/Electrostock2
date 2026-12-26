@@ -1,9 +1,12 @@
 import express from "express";
 import fs from "fs";
 import path from "path";
+import multer from "multer";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 const DB_FILE = path.join(DATA_DIR, "mock_directus.json");
+const MOCK_FILES_DIR = path.join(DATA_DIR, "mock_files");
+const upload = multer({ storage: multer.memoryStorage() });
 
 interface MockDb {
   boxes: Array<{ id: string; name: string; description: string; unique_id: string }>;
@@ -223,9 +226,22 @@ export function createMockDirectusRouter() {
     });
   });
 
+  // GET /directus/files
+  router.get("/files", (req, res) => {
+    res.json({ data: db.files || [] });
+  });
+
   // GET /directus/assets/:id
   router.get("/assets/:id", (req, res) => {
     const { id } = req.params;
+    const storedPath = path.join(MOCK_FILES_DIR, path.basename(id));
+    if (fs.existsSync(storedPath)) {
+      const meta: any = (db.files || []).find((f: any) => String(f.id) === String(id));
+      const mime = meta?.type || meta?.mimeType || "application/octet-stream";
+      res.setHeader("Content-Type", mime);
+      return res.sendFile(storedPath);
+    }
+
     // Return a clean SVG electronic component chip placeholder
     const svg = `
       <svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300">
@@ -248,16 +264,46 @@ export function createMockDirectusRouter() {
   });
 
   // POST /directus/files
-  router.post("/files", (req, res) => {
+  router.post("/files", upload.single("file"), (req, res) => {
     const fileId = "file-" + Math.random().toString(36).substring(2, 10);
-    const fileRecord = {
+    const uploadedFile = (req as any).file;
+    const filename = uploadedFile?.originalname || req.body?.filename_download || "component-image.png";
+    const mimeType = uploadedFile?.mimetype || req.body?.type || "image/png";
+
+    if (uploadedFile?.buffer) {
+      if (!fs.existsSync(MOCK_FILES_DIR)) {
+        fs.mkdirSync(MOCK_FILES_DIR, { recursive: true });
+      }
+      fs.writeFileSync(path.join(MOCK_FILES_DIR, fileId), uploadedFile.buffer);
+    }
+
+    const fileRecord: any = {
       id: fileId,
-      filename: "component-image.png",
-      mimeType: "image/png"
+      filename_download: filename,
+      filename,
+      title: req.body?.title || filename,
+      type: mimeType,
+      mimeType,
+      filesize: uploadedFile?.size || 0,
     };
     db.files.push(fileRecord);
     saveDb();
     res.json({ data: fileRecord });
+  });
+
+  // DELETE /directus/files/:id
+  router.delete("/files/:id", (req, res) => {
+    const { id } = req.params;
+    const idx = (db.files || []).findIndex((f: any) => String(f.id) === String(id));
+    if (idx !== -1) {
+      db.files.splice(idx, 1);
+      saveDb();
+    }
+    const storedPath = path.join(MOCK_FILES_DIR, path.basename(id));
+    if (fs.existsSync(storedPath)) {
+      try { fs.unlinkSync(storedPath); } catch {}
+    }
+    res.status(204).send();
   });
 
   // GET /directus/items/:collection
