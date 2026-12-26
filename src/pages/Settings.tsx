@@ -50,40 +50,132 @@ export function Settings() {
   const [isExportingBackup, setIsExportingBackup] = useState(false);
   const [isImportingBackup, setIsImportingBackup] = useState(false);
   const [importMode, setImportMode] = useState<"replace" | "merge">("replace");
+  const [exportProgress, setExportProgress] = useState<{
+    status: "running" | "done" | "error";
+    message: string;
+    processedFiles: number;
+    totalFiles: number;
+    percent: number;
+    bytes: number;
+  } | null>(null);
+  const [importProgress, setImportProgress] = useState<{
+    status: "running" | "done" | "error";
+    message: string;
+    processedFiles: number;
+    totalFiles: number;
+    percent: number;
+  } | null>(null);
   const backupFileInputRef = useRef<HTMLInputElement>(null);
+  const exportPollRef = useRef<number | null>(null);
+  const importPollRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (exportPollRef.current !== null) window.clearInterval(exportPollRef.current);
+      if (importPollRef.current !== null) window.clearInterval(importPollRef.current);
+    };
+  }, []);
+
+  const formatBytes = (bytes: number) => {
+    if (!bytes || bytes <= 0) return "0 B";
+    const units = ["B", "KB", "MB", "GB"];
+    let size = bytes;
+    let idx = 0;
+    while (size >= 1024 && idx < units.length - 1) {
+      size /= 1024;
+      idx++;
+    }
+    return `${size.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
+  };
 
   const handleExportBackup = async () => {
+    if (exportPollRef.current !== null) {
+      window.clearInterval(exportPollRef.current);
+      exportPollRef.current = null;
+    }
     setIsExportingBackup(true);
-    try {
-      const res = await fetch("/api/backup/export");
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || `Export failed (${res.status})`);
-      }
-      const countsHeader = res.headers.get("X-Backup-Counts");
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      const dateStr = new Date().toISOString().slice(0, 10);
-      a.href = url;
-      a.download = `electrostock-backup-${dateStr}.zip`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+    setExportProgress({
+      status: "running",
+      message: "Starting backup export...",
+      processedFiles: 0,
+      totalFiles: 0,
+      percent: 0,
+      bytes: 0,
+    });
 
-      if (countsHeader) {
-        try {
-          const c = JSON.parse(countsHeader);
-          toast.success(
-            `Backup exported: ${c.components} components, ${c.boxes} boxes, ${c.files} files/images`
-          );
-          return;
-        } catch {}
+    try {
+      const startRes = await fetch("/api/backup/export/start", { method: "POST" });
+      const startData = await startRes.json().catch(() => ({}));
+      if (!startRes.ok || !startData.jobId) {
+        throw new Error(startData.error || `Export failed (${startRes.status})`);
       }
-      toast.success("Full backup (.zip) downloaded successfully");
+
+      const jobId: string = startData.jobId;
+
+      await new Promise<void>((resolve, reject) => {
+        const poll = async () => {
+          try {
+            const statusRes = await fetch(`/api/backup/export/${encodeURIComponent(jobId)}/status`);
+            const data = await statusRes.json().catch(() => ({}));
+            if (!statusRes.ok) {
+              throw new Error(data.error || `Status check failed (${statusRes.status})`);
+            }
+
+            setExportProgress({
+              status: data.status,
+              message: data.message || "Working...",
+              processedFiles: Number(data.processedFiles || 0),
+              totalFiles: Number(data.totalFiles || 0),
+              percent: Number(data.percent || 0),
+              bytes: Number(data.bytes || 0),
+            });
+
+            if (data.status === "done") {
+              if (exportPollRef.current !== null) {
+                window.clearInterval(exportPollRef.current);
+                exportPollRef.current = null;
+              }
+              const a = document.createElement("a");
+              const dateStr = new Date().toISOString().slice(0, 10);
+              a.href = `/api/backup/export/${encodeURIComponent(jobId)}/download`;
+              a.download = `electrostock-backup-${dateStr}.zip`;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+
+              const c = data.counts;
+              if (c) {
+                toast.success(
+                  `Backup exported: ${c.components} components, ${c.boxes} boxes, ${c.files} files/images (${formatBytes(data.bytes || 0)})`
+                );
+              } else {
+                toast.success("Full backup (.zip) downloaded successfully");
+              }
+              resolve();
+            } else if (data.status === "error") {
+              if (exportPollRef.current !== null) {
+                window.clearInterval(exportPollRef.current);
+                exportPollRef.current = null;
+              }
+              reject(new Error(data.error || data.message || "Failed to export backup"));
+            }
+          } catch (err) {
+            if (exportPollRef.current !== null) {
+              window.clearInterval(exportPollRef.current);
+              exportPollRef.current = null;
+            }
+            reject(err);
+          }
+        };
+
+        void poll();
+        exportPollRef.current = window.setInterval(poll, 400);
+      });
     } catch (err: any) {
       console.error("Backup export failed:", err);
+      setExportProgress((prev) =>
+        prev ? { ...prev, status: "error", message: err.message || "Failed to export backup" } : null
+      );
       toast.error(err.message || "Failed to export backup");
     } finally {
       setIsExportingBackup(false);
@@ -104,30 +196,92 @@ export function Settings() {
       return;
     }
 
+    if (importPollRef.current !== null) {
+      window.clearInterval(importPollRef.current);
+      importPollRef.current = null;
+    }
+
     setIsImportingBackup(true);
+    setImportProgress({
+      status: "running",
+      message: `Uploading ${file.name} (${formatBytes(file.size)})...`,
+      processedFiles: 0,
+      totalFiles: 0,
+      percent: 1,
+    });
+
     try {
       const formData = new FormData();
       formData.append("mode", importMode);
       formData.append("backup", file);
 
-      const res = await fetch("/api/backup/import", {
+      const startRes = await fetch("/api/backup/import/start", {
         method: "POST",
         body: formData,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || `Import failed (${res.status})`);
+      const startData = await startRes.json().catch(() => ({}));
+      if (!startRes.ok || !startData.jobId) {
+        throw new Error(startData.error || `Import failed (${startRes.status})`);
       }
 
-      const c = data.counts || {};
-      toast.success(
-        `Backup restored (${data.mode}): ${c.components ?? 0} components, ${c.boxes ?? 0} boxes, ${c.files ?? 0} files/images`
-      );
-      if (Array.isArray(data.warnings) && data.warnings.length > 0) {
-        toast.warning(`${data.warnings.length} warning(s) during import. Check server logs for details.`);
-      }
+      const jobId: string = startData.jobId;
+
+      await new Promise<void>((resolve, reject) => {
+        const poll = async () => {
+          try {
+            const statusRes = await fetch(`/api/backup/import/${encodeURIComponent(jobId)}/status`);
+            const data = await statusRes.json().catch(() => ({}));
+            if (!statusRes.ok) {
+              throw new Error(data.error || `Status check failed (${statusRes.status})`);
+            }
+
+            setImportProgress({
+              status: data.status,
+              message: data.message || "Restoring...",
+              processedFiles: Number(data.processedFiles || 0),
+              totalFiles: Number(data.totalFiles || 0),
+              percent: Number(data.percent || 0),
+            });
+
+            if (data.status === "done") {
+              if (importPollRef.current !== null) {
+                window.clearInterval(importPollRef.current);
+                importPollRef.current = null;
+              }
+              const c = data.counts || {};
+              toast.success(
+                `Backup restored (${data.mode}): ${c.components ?? 0} components, ${c.boxes ?? 0} boxes, ${c.files ?? 0} files/images`
+              );
+              if (Array.isArray(data.warnings) && data.warnings.length > 0) {
+                toast.warning(
+                  `${data.warnings.length} warning(s) during import. Check server logs for details.`
+                );
+              }
+              resolve();
+            } else if (data.status === "error") {
+              if (importPollRef.current !== null) {
+                window.clearInterval(importPollRef.current);
+                importPollRef.current = null;
+              }
+              reject(new Error(data.error || data.message || "Failed to import backup"));
+            }
+          } catch (err) {
+            if (importPollRef.current !== null) {
+              window.clearInterval(importPollRef.current);
+              importPollRef.current = null;
+            }
+            reject(err);
+          }
+        };
+
+        void poll();
+        importPollRef.current = window.setInterval(poll, 400);
+      });
     } catch (err: any) {
       console.error("Backup import failed:", err);
+      setImportProgress((prev) =>
+        prev ? { ...prev, status: "error", message: err.message || "Failed to import backup" } : null
+      );
       toast.error(err.message || "Failed to import backup");
     } finally {
       setIsImportingBackup(false);
@@ -476,86 +630,177 @@ export function Settings() {
           </div>
 
           <div className="p-6 space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-200/70 dark:border-white/10">
-              <div className="space-y-1">
-                <p className="text-sm font-bold text-slate-900 dark:text-white">
-                  Export Complete Archive
-                </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl">
-                  Packages the entire database (tables & relations) together with every stored image, PDF datasheet, and attachment into a single portable .zip file.
-                </p>
+            <div className="pb-5 border-b border-slate-200/70 dark:border-white/10 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <p className="text-sm font-bold text-slate-900 dark:text-white">
+                    Export Complete Archive
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl">
+                    Packages the entire database (tables & relations) together with every stored image, PDF datasheet, and attachment into a single portable .zip file.
+                  </p>
+                </div>
+                <GradientPillButton
+                  variant="secondary"
+                  size="md"
+                  onClick={handleExportBackup}
+                  disabled={isExportingBackup || isImportingBackup}
+                  className="shrink-0"
+                >
+                  {isExportingBackup ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4 text-cyan-500" />
+                  )}
+                  <span>
+                    {isExportingBackup
+                      ? `Exporting ${exportProgress?.percent ?? 0}%...`
+                      : "Export Full Backup (.zip)"}
+                  </span>
+                </GradientPillButton>
               </div>
-              <GradientPillButton
-                variant="secondary"
-                size="md"
-                onClick={handleExportBackup}
-                disabled={isExportingBackup || isImportingBackup}
-                className="shrink-0"
-              >
-                {isExportingBackup ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Download className="w-4 h-4 text-cyan-500" />
-                )}
-                <span>{isExportingBackup ? "Exporting ZIP..." : "Export Full Backup (.zip)"}</span>
-              </GradientPillButton>
+
+              {exportProgress && (
+                <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <span
+                      className={
+                        exportProgress.status === "error"
+                          ? "font-medium text-rose-600 dark:text-rose-400 truncate"
+                          : "font-medium text-slate-700 dark:text-slate-200 truncate"
+                      }
+                    >
+                      {exportProgress.message}
+                    </span>
+                    <span className="font-mono text-slate-500 dark:text-slate-400 shrink-0">
+                      {exportProgress.totalFiles > 0 && (
+                        <span className="mr-2">
+                          {exportProgress.processedFiles}/{exportProgress.totalFiles} files
+                        </span>
+                      )}
+                      {exportProgress.bytes > 0 && (
+                        <span className="mr-2">{formatBytes(exportProgress.bytes)}</span>
+                      )}
+                      <span className="font-bold text-cyan-600 dark:text-cyan-400">
+                        {exportProgress.percent}%
+                      </span>
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-slate-200/80 dark:bg-white/10 overflow-hidden">
+                    <div
+                      className={
+                        exportProgress.status === "error"
+                          ? "h-full rounded-full bg-rose-500 transition-all duration-300"
+                          : exportProgress.status === "done"
+                          ? "h-full rounded-full bg-emerald-500 transition-all duration-300"
+                          : "h-full rounded-full bg-gradient-to-r from-cyan-500 to-blue-500 transition-all duration-300"
+                      }
+                      style={{ width: `${Math.min(100, Math.max(2, exportProgress.percent))}%` }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-2 flex-1">
-                <p className="text-sm font-bold text-slate-900 dark:text-white">
-                  Import / Restore Archive
-                </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl">
-                  Restore a previously exported .zip archive including all records and media files.
-                </p>
-                <div className="flex flex-wrap items-center gap-3 pt-1">
-                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="backup-import-mode"
-                      value="replace"
-                      checked={importMode === "replace"}
-                      onChange={() => setImportMode("replace")}
-                      className="accent-cyan-500"
-                    />
-                    <span>Replace existing database (clean restore)</span>
-                  </label>
-                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="backup-import-mode"
-                      value="merge"
-                      checked={importMode === "merge"}
-                      onChange={() => setImportMode("merge")}
-                      className="accent-cyan-500"
-                    />
-                    <span>Merge with existing records</span>
-                  </label>
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-2 flex-1">
+                  <p className="text-sm font-bold text-slate-900 dark:text-white">
+                    Import / Restore Archive
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl">
+                    Restore a previously exported .zip archive including all records and media files.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="backup-import-mode"
+                        value="replace"
+                        checked={importMode === "replace"}
+                        onChange={() => setImportMode("replace")}
+                        className="accent-cyan-500"
+                      />
+                      <span>Replace existing database (clean restore)</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="backup-import-mode"
+                        value="merge"
+                        checked={importMode === "merge"}
+                        onChange={() => setImportMode("merge")}
+                        className="accent-cyan-500"
+                      />
+                      <span>Merge with existing records</span>
+                    </label>
+                  </div>
                 </div>
+
+                <input
+                  ref={backupFileInputRef}
+                  type="file"
+                  accept=".zip,application/zip"
+                  onChange={handleImportFileSelected}
+                  className="hidden"
+                />
+                <GradientPillButton
+                  variant="primary"
+                  size="md"
+                  onClick={() => backupFileInputRef.current?.click()}
+                  disabled={isImportingBackup || isExportingBackup}
+                  className="shrink-0"
+                >
+                  {isImportingBackup ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Upload className="w-4 h-4" />
+                  )}
+                  <span>
+                    {isImportingBackup
+                      ? `Importing ${importProgress?.percent ?? 0}%...`
+                      : "Import Backup (.zip)"}
+                  </span>
+                </GradientPillButton>
               </div>
 
-              <input
-                ref={backupFileInputRef}
-                type="file"
-                accept=".zip,application/zip"
-                onChange={handleImportFileSelected}
-                className="hidden"
-              />
-              <GradientPillButton
-                variant="primary"
-                size="md"
-                onClick={() => backupFileInputRef.current?.click()}
-                disabled={isImportingBackup || isExportingBackup}
-                className="shrink-0"
-              >
-                {isImportingBackup ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Upload className="w-4 h-4" />
-                )}
-                <span>{isImportingBackup ? "Importing ZIP..." : "Import Backup (.zip)"}</span>
-              </GradientPillButton>
+              {importProgress && (
+                <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <span
+                      className={
+                        importProgress.status === "error"
+                          ? "font-medium text-rose-600 dark:text-rose-400 truncate"
+                          : "font-medium text-slate-700 dark:text-slate-200 truncate"
+                      }
+                    >
+                      {importProgress.message}
+                    </span>
+                    <span className="font-mono text-slate-500 dark:text-slate-400 shrink-0">
+                      {importProgress.totalFiles > 0 && (
+                        <span className="mr-2">
+                          {importProgress.processedFiles}/{importProgress.totalFiles} files
+                        </span>
+                      )}
+                      <span className="font-bold text-blue-600 dark:text-blue-400">
+                        {importProgress.percent}%
+                      </span>
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-slate-200/80 dark:bg-white/10 overflow-hidden">
+                    <div
+                      className={
+                        importProgress.status === "error"
+                          ? "h-full rounded-full bg-rose-500 transition-all duration-300"
+                          : importProgress.status === "done"
+                          ? "h-full rounded-full bg-emerald-500 transition-all duration-300"
+                          : "h-full rounded-full bg-gradient-to-r from-blue-500 to-indigo-500 transition-all duration-300"
+                      }
+                      style={{ width: `${Math.min(100, Math.max(2, importProgress.percent))}%` }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </CardSpotlight>

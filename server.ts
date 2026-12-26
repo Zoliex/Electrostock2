@@ -12,7 +12,16 @@ import { createProxyMiddleware } from "http-proxy-middleware";
 import { createMockDirectusRouter } from "./server/mockDirectus.ts";
 import { getLcscComponentDetails, searchCatalogComponents } from "./server/lcsc.ts";
 import multer from "multer";
-import { exportFullBackupZip, importFullBackupZip } from "./server/backup.ts";
+import {
+  exportFullBackupZip,
+  importFullBackupZip,
+  startExportBackupJob,
+  getExportJobStatus,
+  getExportJobDownloadInfo,
+  cleanupAllExportJobs,
+  startImportBackupJob,
+  getImportJobStatus,
+} from "./server/backup.ts";
 import { setupScannerWebSocket, getLocalNetworkAddresses } from "./server/scannerWs.ts";
 import { estimateComponentPrice } from "./server/autoPrice.ts";
 import { toSiValueAndUnit } from "./src/lib/units.ts";
@@ -201,6 +210,91 @@ async function startServer() {
     return { baseUrl, token, current };
   };
 
+  const restoreNonConnectionSettings = (importedSettings: Record<string, any>) => {
+    const current = getSettings();
+    const merged = {
+      ...current,
+      criticalStockThreshold:
+        importedSettings.criticalStockThreshold ?? current.criticalStockThreshold,
+      enableAiSuggestions:
+        importedSettings.enableAiSuggestions ?? current.enableAiSuggestions,
+    };
+    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(merged, null, 2));
+  };
+
+  app.post("/api/backup/export/start", (_req, res) => {
+    try {
+      const { baseUrl, token, current } = resolveActiveDirectusTarget();
+      console.log(`[API] POST /api/backup/export/start from ${baseUrl}`);
+      const jobId = startExportBackupJob(baseUrl, token, current);
+      res.json({ jobId });
+    } catch (err: any) {
+      console.error("[API] Backup export start error:", err);
+      res.status(500).json({ error: err.message || "Failed to start export job" });
+    }
+  });
+
+  app.get("/api/backup/export/:jobId/status", (req, res) => {
+    const status = getExportJobStatus(req.params.jobId);
+    if (!status) {
+      return res.status(404).json({ error: "Export job not found" });
+    }
+    res.json(status);
+  });
+
+  app.get("/api/backup/export/:jobId/download", (req, res) => {
+    const info = getExportJobDownloadInfo(req.params.jobId);
+    if (!info) {
+      return res.status(404).json({ error: "Export archive not ready or expired" });
+    }
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Disposition", `attachment; filename="${info.filename}"`);
+    res.setHeader("Content-Length", String(info.bytes));
+    const stream = fs.createReadStream(info.filePath);
+    stream.on("error", (err) => {
+      console.error("[API] Backup download stream error:", err);
+      if (!res.headersSent) {
+        res.status(500).json({ error: "Failed to stream backup file" });
+      } else {
+        res.destroy(err);
+      }
+    });
+    stream.pipe(res);
+  });
+
+  app.post("/api/backup/import/start", backupUpload.single("backup"), (req, res) => {
+    try {
+      const file = (req as any).file;
+      if (!file?.buffer) {
+        return res.status(400).json({ error: "Backup .zip file is required" });
+      }
+      const mode = req.body?.mode === "merge" ? "merge" : "replace";
+      const { baseUrl, token } = resolveActiveDirectusTarget();
+      console.log(
+        `[API] POST /api/backup/import/start (mode=${mode}, size=${file.buffer.length}) -> ${baseUrl}`
+      );
+      const jobId = startImportBackupJob(
+        file.buffer,
+        baseUrl,
+        token,
+        mode,
+        restoreNonConnectionSettings
+      );
+      res.json({ jobId });
+    } catch (err: any) {
+      console.error("[API] Backup import start error:", err);
+      res.status(500).json({ error: err.message || "Failed to start import job" });
+    }
+  });
+
+  app.get("/api/backup/import/:jobId/status", (req, res) => {
+    const status = getImportJobStatus(req.params.jobId);
+    if (!status) {
+      return res.status(404).json({ error: "Import job not found" });
+    }
+    res.json(status);
+  });
+
   app.get("/api/backup/export", async (_req, res) => {
     try {
       const { baseUrl, token, current } = resolveActiveDirectusTarget();
@@ -233,17 +327,7 @@ async function startServer() {
         baseUrl,
         token,
         mode,
-        (importedSettings) => {
-          const current = getSettings();
-          const merged = {
-            ...current,
-            criticalStockThreshold:
-              importedSettings.criticalStockThreshold ?? current.criticalStockThreshold,
-            enableAiSuggestions:
-              importedSettings.enableAiSuggestions ?? current.enableAiSuggestions,
-          };
-          fs.writeFileSync(SETTINGS_FILE, JSON.stringify(merged, null, 2));
-        }
+        restoreNonConnectionSettings
       );
 
       res.json(result);
@@ -718,6 +802,7 @@ async function startServer() {
     forceTimer.unref?.();
 
     try {
+      cleanupAllExportJobs();
       await scannerWsHandle.close();
       if (viteServer) {
         await viteServer.close();

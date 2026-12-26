@@ -230,24 +230,26 @@ export function BatchBarcodes() {
   );
 
   return (
-    <motion.main
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35 }}
-      className="flex flex-col lg:flex-row flex-1 overflow-y-auto lg:overflow-hidden min-h-[calc(100vh-76px)] print-main"
-    >
-      <style>
-        {`
-          @media print {
-            body, html { height: auto !important; overflow: visible !important; background: white !important; }
-            header, aside, .no-print { display: none !important; }
-            .print-main, section, #root, .flex-1 { display: block !important; height: auto !important; overflow: visible !important; padding: 0 !important; margin: 0 !important; background: white !important; }
-            #print-area { width: 100%; background: white !important; }
-            .print-page { page-break-after: always; box-shadow: none !important; border: none !important; margin: 0 !important; padding: 0 !important; min-height: auto !important; }
-            .print-page:last-child { page-break-after: auto; }
-          }
-        `}
-      </style>
+    <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 pb-10 print-wrapper">
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.35 }}
+        className="flex flex-col lg:flex-row rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/60 dark:bg-[#090e1c]/60 backdrop-blur-xl overflow-hidden min-h-[700px] print-main"
+      >
+        <style>
+          {`
+            @media print {
+              body, html { height: auto !important; overflow: visible !important; background: white !important; }
+              header, aside, .no-print { display: none !important; }
+              .print-wrapper { max-width: none !important; padding: 0 !important; margin: 0 !important; }
+              .print-main, section, #root, .flex-1 { display: block !important; height: auto !important; overflow: visible !important; padding: 0 !important; margin: 0 !important; background: white !important; border: none !important; border-radius: 0 !important; }
+              #print-area { width: 100%; background: white !important; }
+              .print-page { page-break-after: always; box-shadow: none !important; border: none !important; margin: 0 !important; padding: 0 !important; min-height: auto !important; }
+              .print-page:last-child { page-break-after: auto; }
+            }
+          `}
+        </style>
 
       {printMode === "pdf" ? (
         <React.Fragment>
@@ -363,7 +365,7 @@ export function BatchBarcodes() {
           </aside>
 
           {/* Main Preview Area — White A4 sheet preserved 100% for jsPDF / Print */}
-          <section className="flex-1 p-4 lg:p-8 overflow-auto">
+          <section className="flex-1 min-w-0 p-4 lg:p-8 overflow-auto">
             <div className="w-full min-w-max mx-auto flex flex-col items-center">
               <div className="flex items-center justify-between mb-6 no-print w-full max-w-[794px]">
                 <h3 className="text-base font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
@@ -579,6 +581,7 @@ export function BatchBarcodes() {
           />
         </ErrorBoundary>
       )}
-    </motion.main>
+      </motion.div>
+    </div>
   );
 }

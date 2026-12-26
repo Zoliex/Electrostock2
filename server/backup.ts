@@ -1,5 +1,12 @@
 import AdmZip from "adm-zip";
+import * as archiverPkg from "archiver";
+import crypto from "crypto";
+import fs from "fs";
+import os from "os";
 import path from "path";
+
+const archiver: (format: "zip" | "tar", options?: any) => any =
+  (archiverPkg as any).default || archiverPkg;
 
 export interface BackupCounts {
   boxes: number;
@@ -18,12 +25,95 @@ export interface BackupImportResult {
   warnings: string[];
 }
 
+export interface ExportJobStatus {
+  jobId: string;
+  status: "running" | "done" | "error";
+  phase: "fetching_db" | "downloading_files" | "finalizing" | "done" | "error";
+  message: string;
+  processedFiles: number;
+  totalFiles: number;
+  percent: number;
+  bytes: number;
+  counts?: BackupCounts;
+  error?: string;
+}
+
+export interface ImportJobStatus {
+  jobId: string;
+  status: "running" | "done" | "error";
+  phase:
+    | "clearing"
+    | "restoring_metadata"
+    | "uploading_files"
+    | "restoring_components"
+    | "restoring_relations"
+    | "done"
+    | "error";
+  message: string;
+  processedFiles: number;
+  totalFiles: number;
+  percent: number;
+  mode: "replace" | "merge";
+  counts?: BackupCounts;
+  warnings?: string[];
+  error?: string;
+}
+
+interface InternalExportJob extends ExportJobStatus {
+  filePath: string;
+  filename: string;
+  createdAt: number;
+  cleanupTimer?: NodeJS.Timeout;
+}
+
+interface InternalImportJob extends ImportJobStatus {
+  createdAt: number;
+  cleanupTimer?: NodeJS.Timeout;
+}
+
 interface BackupFileEntry {
   id: string;
   filename: string;
   title?: string;
   type?: string;
   zipPath: string;
+}
+
+const JOB_TTL_MS = 15 * 60 * 1000;
+const EXPORT_CONCURRENCY = 6;
+const IMPORT_UPLOAD_CONCURRENCY = 4;
+
+const ALREADY_COMPRESSED_EXTS = new Set([
+  ".jpg",
+  ".jpeg",
+  ".png",
+  ".webp",
+  ".gif",
+  ".pdf",
+  ".zip",
+  ".gz",
+  ".mp4",
+  ".mp3",
+  ".woff2",
+]);
+
+const ALREADY_COMPRESSED_MIMES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "application/pdf",
+  "application/zip",
+]);
+
+const exportJobs = new Map<string, InternalExportJob>();
+const importJobs = new Map<string, InternalImportJob>();
+
+function shouldStoreUncompressed(filename: string, mimeType?: string): boolean {
+  const ext = path.extname(filename || "").toLowerCase();
+  if (ALREADY_COMPRESSED_EXTS.has(ext)) return true;
+  const cleanMime = (mimeType || "").split(";")[0].trim().toLowerCase();
+  return ALREADY_COMPRESSED_MIMES.has(cleanMime);
 }
 
 function sanitizeFilename(name: string): string {
@@ -37,6 +127,109 @@ function extractId(val: any): string | number | null {
     return val.id ?? null;
   }
   return val;
+}
+
+async function runWithConcurrency<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) return;
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  const runners = Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const idx = nextIndex++;
+      if (idx >= items.length) break;
+      await worker(items[idx], idx);
+    }
+  });
+  await Promise.all(runners);
+}
+
+function scheduleExportCleanup(job: InternalExportJob) {
+  if (job.cleanupTimer) clearTimeout(job.cleanupTimer);
+  job.cleanupTimer = setTimeout(() => {
+    cleanupExportJob(job.jobId);
+  }, JOB_TTL_MS);
+  job.cleanupTimer.unref?.();
+}
+
+function scheduleImportCleanup(job: InternalImportJob) {
+  if (job.cleanupTimer) clearTimeout(job.cleanupTimer);
+  job.cleanupTimer = setTimeout(() => {
+    importJobs.delete(job.jobId);
+  }, JOB_TTL_MS);
+  job.cleanupTimer.unref?.();
+}
+
+export function getExportJobStatus(jobId: string): ExportJobStatus | null {
+  const job = exportJobs.get(jobId);
+  if (!job) return null;
+  return {
+    jobId: job.jobId,
+    status: job.status,
+    phase: job.phase,
+    message: job.message,
+    processedFiles: job.processedFiles,
+    totalFiles: job.totalFiles,
+    percent: job.percent,
+    bytes: job.bytes,
+    counts: job.counts,
+    error: job.error,
+  };
+}
+
+export function getExportJobDownloadInfo(
+  jobId: string
+): { filePath: string; filename: string; bytes: number } | null {
+  const job = exportJobs.get(jobId);
+  if (!job || job.status !== "done") return null;
+  if (!fs.existsSync(job.filePath)) return null;
+  const stat = fs.statSync(job.filePath);
+  return { filePath: job.filePath, filename: job.filename, bytes: stat.size };
+}
+
+export function cleanupExportJob(jobId: string): void {
+  const job = exportJobs.get(jobId);
+  if (!job) return;
+  if (job.cleanupTimer) clearTimeout(job.cleanupTimer);
+  exportJobs.delete(jobId);
+  try {
+    if (fs.existsSync(job.filePath)) {
+      fs.unlinkSync(job.filePath);
+    }
+  } catch {
+    // ignore unlink errors
+  }
+}
+
+export function cleanupAllExportJobs(): void {
+  for (const jobId of Array.from(exportJobs.keys())) {
+    cleanupExportJob(jobId);
+  }
+  for (const job of importJobs.values()) {
+    if (job.cleanupTimer) clearTimeout(job.cleanupTimer);
+  }
+  importJobs.clear();
+}
+
+export function getImportJobStatus(jobId: string): ImportJobStatus | null {
+  const job = importJobs.get(jobId);
+  if (!job) return null;
+  return {
+    jobId: job.jobId,
+    status: job.status,
+    phase: job.phase,
+    message: job.message,
+    processedFiles: job.processedFiles,
+    totalFiles: job.totalFiles,
+    percent: job.percent,
+    mode: job.mode,
+    counts: job.counts,
+    warnings: job.warnings,
+    error: job.error,
+  };
 }
 
 async function directusFetchJson(
@@ -57,7 +250,9 @@ async function directusFetchJson(
   const res = await fetch(url, { ...init, headers });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`Directus ${init.method || "GET"} ${endpoint} failed (${res.status}): ${text.slice(0, 200)}`);
+    throw new Error(
+      `Directus ${init.method || "GET"} ${endpoint} failed (${res.status}): ${text.slice(0, 200)}`
+    );
   }
   if (res.status === 204) return null;
   const text = await res.text();
@@ -87,7 +282,6 @@ async function clearCollection(
   const ids = items.map((item) => item.id).filter((id) => id !== undefined && id !== null);
   if (ids.length === 0) return;
 
-  // Try Directus batch delete first, fall back to item-by-item
   try {
     await directusFetchJson(baseUrl, token, `/items/${collection}`, {
       method: "DELETE",
@@ -97,9 +291,12 @@ async function clearCollection(
   } catch {
     for (const id of ids) {
       try {
-        await directusFetchJson(baseUrl, token, `/items/${collection}/${encodeURIComponent(String(id))}`, {
-          method: "DELETE",
-        });
+        await directusFetchJson(
+          baseUrl,
+          token,
+          `/items/${collection}/${encodeURIComponent(String(id))}`,
+          { method: "DELETE" }
+        );
       } catch (err: any) {
         warnings.push(`Failed to delete ${collection}/${id}: ${err.message}`);
       }
@@ -107,12 +304,20 @@ async function clearCollection(
   }
 }
 
-export async function exportFullBackupZip(
+async function runExportToFile(
+  filePath: string,
   directusBaseUrl: string,
   directusToken: string,
-  settings: Record<string, any>
-): Promise<{ buffer: Buffer; counts: BackupCounts }> {
+  settings: Record<string, any>,
+  onProgress?: (update: Partial<ExportJobStatus>) => void
+): Promise<{ counts: BackupCounts; bytes: number }> {
   const baseUrl = directusBaseUrl.replace(/\/+$/, "");
+
+  onProgress?.({
+    phase: "fetching_db",
+    message: "Fetching database tables from Directus...",
+    percent: 2,
+  });
 
   const [
     boxes,
@@ -139,22 +344,54 @@ export async function exportFullBackupZip(
   }
 
   // Collect all referenced file IDs (even if /files listing omitted any)
-  const fileIds = new Set<string>(fileMetaById.keys());
+  const fileIdsSet = new Set<string>(fileMetaById.keys());
   for (const c of components) {
     const mainImg = extractId(c.main_image);
     const datasheet = extractId(c.datasheet);
-    if (mainImg) fileIds.add(String(mainImg));
-    if (datasheet) fileIds.add(String(datasheet));
+    if (mainImg) fileIdsSet.add(String(mainImg));
+    if (datasheet) fileIdsSet.add(String(datasheet));
   }
   for (const rel of [...components_files, ...components_files_1]) {
     const fid = extractId(rel.directus_files_id);
-    if (fid) fileIds.add(String(fid));
+    if (fid) fileIdsSet.add(String(fid));
   }
 
-  const zip = new AdmZip();
+  const fileIds = Array.from(fileIdsSet);
+  const totalFiles = fileIds.length;
+  let processedFiles = 0;
+
+  onProgress?.({
+    phase: "downloading_files",
+    message:
+      totalFiles > 0
+        ? `Downloading & archiving files (0/${totalFiles})...`
+        : "Preparing archive...",
+    processedFiles: 0,
+    totalFiles,
+    percent: 5,
+  });
+
+  const output = fs.createWriteStream(filePath);
+  const archive = archiver("zip", { zlib: { level: 1 } });
+
+  let bytesSoFar = 0;
+  output.on("data", () => {});
+  archive.on("progress", (prog: any) => {
+    bytesSoFar = prog?.fs?.processedBytes || 0;
+    onProgress?.({ bytes: bytesSoFar });
+  });
+
+  const streamDone = new Promise<number>((resolve, reject) => {
+    output.on("close", () => resolve(archive.pointer()));
+    output.on("error", reject);
+    archive.on("error", reject);
+  });
+
+  archive.pipe(output);
+
   const fileEntries: BackupFileEntry[] = [];
 
-  for (const fileId of fileIds) {
+  await runWithConcurrency(fileIds, EXPORT_CONCURRENCY, async (fileId) => {
     const meta = fileMetaById.get(fileId);
     const rawName = meta?.filename_download || meta?.filename || meta?.title || `${fileId}.bin`;
     const safeName = sanitizeFilename(rawName);
@@ -167,23 +404,44 @@ export async function exportFullBackupZip(
       });
       if (!res.ok) {
         console.warn(`[Backup] Skipping asset ${fileId}: HTTP ${res.status}`);
-        continue;
-      }
-      const arrayBuf = await res.arrayBuffer();
-      const buf = Buffer.from(arrayBuf);
-      zip.addFile(zipPath, buf);
+      } else {
+        const mimeType =
+          meta?.type || meta?.mimeType || res.headers.get("content-type") || "application/octet-stream";
+        const arrayBuf = await res.arrayBuffer();
+        const buf = Buffer.from(arrayBuf);
+        const store = shouldStoreUncompressed(safeName, mimeType);
+        archive.append(buf, { name: zipPath, store });
 
-      fileEntries.push({
-        id: fileId,
-        filename: rawName,
-        title: meta?.title || rawName,
-        type: meta?.type || meta?.mimeType || res.headers.get("content-type") || "application/octet-stream",
-        zipPath,
-      });
+        fileEntries.push({
+          id: fileId,
+          filename: rawName,
+          title: meta?.title || rawName,
+          type: mimeType,
+          zipPath,
+        });
+      }
     } catch (err: any) {
       console.warn(`[Backup] Failed to download asset ${fileId}:`, err.message);
+    } finally {
+      processedFiles++;
+      const percent = totalFiles > 0 ? Math.min(90, Math.round(5 + (processedFiles / totalFiles) * 85)) : 90;
+      onProgress?.({
+        phase: "downloading_files",
+        message: `Downloading & archiving files (${processedFiles}/${totalFiles})...`,
+        processedFiles,
+        totalFiles,
+        percent,
+      });
     }
-  }
+  });
+
+  onProgress?.({
+    phase: "finalizing",
+    message: "Finalizing ZIP archive...",
+    processedFiles,
+    totalFiles,
+    percent: 92,
+  });
 
   const databasePayload = {
     boxes,
@@ -213,19 +471,102 @@ export async function exportFullBackupZip(
     counts,
   };
 
-  zip.addFile("manifest.json", Buffer.from(JSON.stringify(manifest, null, 2), "utf-8"));
-  zip.addFile("database.json", Buffer.from(JSON.stringify(databasePayload, null, 2), "utf-8"));
-  zip.addFile("settings.json", Buffer.from(JSON.stringify(settings, null, 2), "utf-8"));
+  archive.append(JSON.stringify(manifest, null, 2), { name: "manifest.json" });
+  archive.append(JSON.stringify(databasePayload, null, 2), { name: "database.json" });
+  archive.append(JSON.stringify(settings, null, 2), { name: "settings.json" });
 
-  return { buffer: zip.toBuffer(), counts };
+  await archive.finalize();
+  const totalBytes = await streamDone;
+
+  return { counts, bytes: totalBytes };
 }
 
-export async function importFullBackupZip(
+export function startExportBackupJob(
+  directusBaseUrl: string,
+  directusToken: string,
+  settings: Record<string, any>
+): string {
+  const jobId = crypto.randomUUID();
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const filePath = path.join(os.tmpdir(), `electrostock-backup-${jobId}.zip`);
+  const filename = `electrostock-backup-${dateStr}.zip`;
+
+  const job: InternalExportJob = {
+    jobId,
+    status: "running",
+    phase: "fetching_db",
+    message: "Starting backup export...",
+    processedFiles: 0,
+    totalFiles: 0,
+    percent: 0,
+    bytes: 0,
+    filePath,
+    filename,
+    createdAt: Date.now(),
+  };
+
+  exportJobs.set(jobId, job);
+  scheduleExportCleanup(job);
+
+  (async () => {
+    try {
+      const { counts, bytes } = await runExportToFile(
+        filePath,
+        directusBaseUrl,
+        directusToken,
+        settings,
+        (update) => {
+          Object.assign(job, update);
+        }
+      );
+      job.status = "done";
+      job.phase = "done";
+      job.percent = 100;
+      job.bytes = bytes;
+      job.counts = counts;
+      job.message = `Backup ready (${counts.components} components, ${counts.files} files)`;
+      scheduleExportCleanup(job);
+      console.log(`[Backup] Export job ${jobId} complete (${bytes} bytes):`, counts);
+    } catch (err: any) {
+      job.status = "error";
+      job.phase = "error";
+      job.error = err?.message || "Failed to export backup";
+      job.message = job.error;
+      try {
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      } catch {}
+      scheduleExportCleanup(job);
+      console.error(`[Backup] Export job ${jobId} failed:`, err);
+    }
+  })();
+
+  return jobId;
+}
+
+export async function exportFullBackupZip(
+  directusBaseUrl: string,
+  directusToken: string,
+  settings: Record<string, any>
+): Promise<{ buffer: Buffer; counts: BackupCounts }> {
+  const tempPath = path.join(os.tmpdir(), `electrostock-backup-sync-${crypto.randomUUID()}.zip`);
+  try {
+    const { counts } = await runExportToFile(tempPath, directusBaseUrl, directusToken, settings);
+    const buffer = fs.readFileSync(tempPath);
+    return { buffer, counts };
+  } finally {
+    try {
+      if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+    } catch {}
+  }
+}
+
+async function runImport(
   zipBuffer: Buffer,
   directusBaseUrl: string,
   directusToken: string,
   mode: "replace" | "merge",
-  onRestoreSettings?: (importedSettings: Record<string, any>) => void
+  onRestoreSettings?: (importedSettings: Record<string, any>) => void,
+  onProgress?: (update: Partial<ImportJobStatus>) => void
 ): Promise<BackupImportResult> {
   const baseUrl = directusBaseUrl.replace(/\/+$/, "");
   const zip = new AdmZip(zipBuffer);
@@ -247,6 +588,11 @@ export async function importFullBackupZip(
   const warnings: string[] = [];
 
   if (mode === "replace") {
+    onProgress?.({
+      phase: "clearing",
+      message: "Clearing existing database records...",
+      percent: 5,
+    });
     await clearCollection(baseUrl, directusToken, "components_files", warnings);
     await clearCollection(baseUrl, directusToken, "components_files_1", warnings);
     await clearCollection(baseUrl, directusToken, "components", warnings);
@@ -254,11 +600,10 @@ export async function importFullBackupZip(
     await clearCollection(baseUrl, directusToken, "components_packages", warnings);
     await clearCollection(baseUrl, directusToken, "boxes", warnings);
 
-    // Clean up existing files in Directus
     try {
       const existingFiles = await directusFetchJson(baseUrl, directusToken, "/files?limit=-1");
       const existingIds: string[] = (existingFiles?.data || []).map((f: any) => f.id).filter(Boolean);
-      for (const fid of existingIds) {
+      await runWithConcurrency(existingIds, IMPORT_UPLOAD_CONCURRENCY, async (fid) => {
         try {
           await directusFetchJson(baseUrl, directusToken, `/files/${encodeURIComponent(String(fid))}`, {
             method: "DELETE",
@@ -266,13 +611,18 @@ export async function importFullBackupZip(
         } catch {
           // Ignore file delete errors (some files might be system files)
         }
-      }
+      });
     } catch {
       // Ignore if /files listing unavailable
     }
   }
 
-  // Load existing lookups when merging
+  onProgress?.({
+    phase: "restoring_metadata",
+    message: "Restoring boxes, categories, and packages...",
+    percent: 15,
+  });
+
   const existingBoxes = mode === "merge" ? await fetchCollection(baseUrl, directusToken, "boxes") : [];
   const existingTypes = mode === "merge" ? await fetchCollection(baseUrl, directusToken, "components_types") : [];
   const existingPackages = mode === "merge" ? await fetchCollection(baseUrl, directusToken, "components_packages") : [];
@@ -369,14 +719,29 @@ export async function importFullBackupZip(
     }
   }
 
-  // 4. Restore files (images, datasheets, attachments)
-  const fileIdMap = new Map<string, string>();
+  // 4. Restore files concurrently
+  const totalFiles = fileEntries.length;
+  let processedFiles = 0;
   let restoredFiles = 0;
-  for (const entry of fileEntries) {
+  const fileIdMap = new Map<string, string>();
+
+  onProgress?.({
+    phase: "uploading_files",
+    message:
+      totalFiles > 0
+        ? `Uploading files & images (0/${totalFiles})...`
+        : "No files to upload...",
+    processedFiles: 0,
+    totalFiles,
+    percent: 25,
+  });
+
+  await runWithConcurrency(fileEntries, IMPORT_UPLOAD_CONCURRENCY, async (entry) => {
     const zipFile = zip.getEntry(entry.zipPath);
     if (!zipFile) {
       warnings.push(`Missing file binary in archive: ${entry.zipPath}`);
-      continue;
+      processedFiles++;
+      return;
     }
 
     try {
@@ -410,12 +775,30 @@ export async function importFullBackupZip(
       }
     } catch (err: any) {
       warnings.push(`File "${entry.filename}": ${err.message}`);
+    } finally {
+      processedFiles++;
+      const percent =
+        totalFiles > 0 ? Math.min(75, Math.round(25 + (processedFiles / totalFiles) * 50)) : 75;
+      onProgress?.({
+        phase: "uploading_files",
+        message: `Uploading files & images (${processedFiles}/${totalFiles})...`,
+        processedFiles,
+        totalFiles,
+        percent,
+      });
     }
-  }
+  });
 
   // 5. Restore components
+  onProgress?.({
+    phase: "restoring_components",
+    message: `Restoring ${components.length} components...`,
+    percent: 78,
+  });
+
   const componentIdMap = new Map<number, number>();
   let restoredComponents = 0;
+  let processedComponents = 0;
   for (const comp of components) {
     const oldCompId = Number(comp.id);
     const oldLocId = extractId(comp.location);
@@ -454,10 +837,24 @@ export async function importFullBackupZip(
       }
     } catch (err: any) {
       warnings.push(`Component "${comp.name}": ${err.message}`);
+    } finally {
+      processedComponents++;
+      if (components.length > 0 && processedComponents % 5 === 0) {
+        onProgress?.({
+          percent: Math.min(90, Math.round(78 + (processedComponents / components.length) * 12)),
+          message: `Restoring components (${processedComponents}/${components.length})...`,
+        });
+      }
     }
   }
 
-  // 6. Restore component file relations (additional images & files)
+  // 6. Restore component file relations
+  onProgress?.({
+    phase: "restoring_relations",
+    message: "Linking gallery images and attachments...",
+    percent: 92,
+  });
+
   let restoredCompFiles = 0;
   for (const rel of compFiles) {
     const newCompId = componentIdMap.get(Number(extractId(rel.components_id)));
@@ -525,4 +922,70 @@ export async function importFullBackupZip(
     },
     warnings,
   };
+}
+
+export function startImportBackupJob(
+  zipBuffer: Buffer,
+  directusBaseUrl: string,
+  directusToken: string,
+  mode: "replace" | "merge",
+  onRestoreSettings?: (importedSettings: Record<string, any>) => void
+): string {
+  const jobId = crypto.randomUUID();
+  const job: InternalImportJob = {
+    jobId,
+    status: "running",
+    phase: mode === "replace" ? "clearing" : "restoring_metadata",
+    message: "Preparing backup restore...",
+    processedFiles: 0,
+    totalFiles: 0,
+    percent: 1,
+    mode,
+    createdAt: Date.now(),
+  };
+
+  importJobs.set(jobId, job);
+  scheduleImportCleanup(job);
+
+  (async () => {
+    try {
+      const result = await runImport(
+        zipBuffer,
+        directusBaseUrl,
+        directusToken,
+        mode,
+        onRestoreSettings,
+        (update) => {
+          Object.assign(job, update);
+        }
+      );
+      job.status = "done";
+      job.phase = "done";
+      job.percent = 100;
+      job.counts = result.counts;
+      job.warnings = result.warnings;
+      job.message = `Restore complete (${result.counts.components} components, ${result.counts.files} files)`;
+      scheduleImportCleanup(job);
+      console.log(`[Backup] Import job ${jobId} complete:`, result.counts);
+    } catch (err: any) {
+      job.status = "error";
+      job.phase = "error";
+      job.error = err?.message || "Failed to import backup";
+      job.message = job.error;
+      scheduleImportCleanup(job);
+      console.error(`[Backup] Import job ${jobId} failed:`, err);
+    }
+  })();
+
+  return jobId;
+}
+
+export async function importFullBackupZip(
+  zipBuffer: Buffer,
+  directusBaseUrl: string,
+  directusToken: string,
+  mode: "replace" | "merge",
+  onRestoreSettings?: (importedSettings: Record<string, any>) => void
+): Promise<BackupImportResult> {
+  return runImport(zipBuffer, directusBaseUrl, directusToken, mode, onRestoreSettings);
 }

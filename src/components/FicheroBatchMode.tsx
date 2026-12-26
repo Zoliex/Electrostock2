@@ -709,7 +709,7 @@ export function FicheroBatchMode({
       </aside>
 
       {/* ─────────── CENTER : preview ─────────── */}
-      <section className="flex-1 p-4 lg:p-8 overflow-auto flex flex-col items-center order-1 lg:order-2 min-h-[300px]">
+      <section className="flex-1 min-w-0 p-4 lg:p-8 overflow-auto flex flex-col items-center order-1 lg:order-2 min-h-[300px]">
         <div
           ref={previewContainerRef}
           className="w-full max-w-4xl flex flex-col items-center"
